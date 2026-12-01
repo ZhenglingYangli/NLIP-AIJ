@@ -1,30 +1,86 @@
 #!/usr/bin/env bash
-# 入口：pilot（默认试跑）、main（正式主批）、decomposition（共享消融）。
-# 机器路径和资源只改 matrics.env。生成计划后执行 bash 02_jobs/submit_all.sh。
-set -euo pipefail
+# 配置集中在下面；填好后运行本文件生成计划，再 bash 02_jobs/submit_all.sh 提交。
+# 模式：pilot（默认试跑）、main（正式主批）、decomposition（共享消融）。
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then set -euo pipefail; fi
 JOBS=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd "$JOBS/.." && pwd -P)
+
+# ================= 配置区：通常只修改这里 =================
+# 1. 环境。已有同版本 Python 环境直接填写其绝对路径。
+# 按需先用 module avail python / module avail gcc 查询模块；不用模块则留空。
+# 示例 ENV_COMMANDS='module load PYTHON_312_MODULE GCC_MODULE'，替换为本站真实名称。
+export ENV_COMMANDS=''
+export NLIP_PROJECT="$ROOT"
+export NLIP_BOOTSTRAP_PYTHON='python3.12'
+export AIJ_PYTHON="$ROOT/.venv-solvers/bin/python"
+
+# 2. 数据。可放在项目之外，不需要复制进来；名单见 00_benchmark/manifests/。
+# BENCHMARK_ROOT 下有 qplib_fully_passed/ 和 smt_0_10/；另两项分别放 CNF 和 MIPO JSON。
+# 修改前两项 CHANGE_ME；MIPO 预填旧数据位置，已有数据在别处则改为实际绝对路径。
+export NLIP_BENCHMARK_ROOT='/CHANGE_ME/benchmarks'
+export NLIP_DIVERSE_ROOT='/CHANGE_ME/diverse_sat'
+export NLIP_MIPO_ROOT="$ROOT/benchmarks/mipo"
+
+# 3. 求解器。优先复用已有安装，新安装仍放在共享 solvers 目录。
+# 已填学长提供的三个入口；MaxHS、EvalMaxRes/nuwls 的实际位置需要确认。
+# WMaxCDCL S6 和 UWrMaxSAT 竞赛入口的调用适配仍待完成，参见 README 的部署状态。
+export NLIP_SOFTWARE='/users/scherif/ComputeSpace/solvers'
+export NLIP_MAXHS="$NLIP_SOFTWARE/bin/maxhs"
+export NLIP_WMAXCDCL='/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/run_EXACT-W_wmaxcdclS6'
+export NLIP_UWRMAXSAT='/scratch/jzhang/SATSolvers/UWrMaxSAT_MSE26/bin/run_EXACT-W'
+export NLIP_EVALMAXRES="$NLIP_SOFTWARE/bin/EvalMaxSAT"
+export NLIP_EVALMAXRES_HELPER="$NLIP_SOFTWARE/bin/nuwls"
+export NLIP_CADICAL='/scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical'
+
+# 4. SCIP 10.1.0 安装根目录；Gurobi 需要计算节点可用的完整授权。
+# 已有站点授权则保留注释，文件授权则填写实际路径并取消注释。
+export SCIP_ROOT="$NLIP_SOFTWARE/scip"
+# export GRB_LICENSE_FILE='/实际位置/gurobi.lic'
+
+# 5. 正式资源与预算。每个配置独占一节点，60 个单核实例并发，最多同时 2 个配置。
+# 同账户运行其他项目时协调并发。时间单位为秒，内存单位为 GiB。
+export NLIP_PARTITION=bigmem-amd
+export NLIP_WORKERS=60
+export NLIP_JOB_MEMORY_GIB=970
+export NLIP_CONCURRENT_JOBS=2
+export NLIP_SOLVE_SECONDS=3600
+export NLIP_VERIFY_SECONDS=120
+export NLIP_OUTER_SECONDS=4000
+export NLIP_MEMORY_GIB=16
+
+# 6. 试跑预算，仅影响 pilot。试跑实际并发 2，申请正式节点资源检查分配。
+export NLIP_PILOT_WORKERS=2
+export NLIP_PILOT_SECONDS=60
+export NLIP_PILOT_MEMORY_GIB=16
+# ================= 通用逻辑：通常不用修改 =================
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then rm -f -- "$JOBS/submit_all.sh"; fi
+# source 本文件仅加载配置，供安装环境和导出结果使用，不生成计划或提交作业。
+if [[ -n $ENV_COMMANDS ]]; then eval "$ENV_COMMANDS"; fi
+export PATH="${AIJ_PYTHON%/*}:$PATH"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+unset UWRFLAGS
+if [[ -f "$SCIP_ROOT/lib/libscip.so" ]]; then
+    export SCIP_LIBRARY_DIR="$SCIP_ROOT/lib"
+else
+    export SCIP_LIBRARY_DIR="$SCIP_ROOT/lib64"
+fi
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 plan="$JOBS/submit_all.sh"
 rm -f -- "$plan"
 mode=${1:-pilot}
 case "$mode" in pilot|main|decomposition) ;; *) echo '用法：bash 02_jobs/submit_shell.sh [pilot|main|decomposition]' >&2; exit 2;; esac
 cd "$ROOT"
-if [[ ! -f matrics.env ]]; then
-    echo '先复制 matrics.env.example 为 matrics.env，填写数据和程序路径。' >&2
-    exit 2
-fi
-source matrics.env
 "$AIJ_PYTHON" "$JOBS/tools/configure_cluster.py"
 batch="$JOBS/results/$mode/$(date +%Y%m%d-%H%M%S-%N)"
 mkdir -p "$batch" "$JOBS/slurm-logs"
+cp "$JOBS/config.cluster.json" "$batch/config.json"
 if [[ $mode == pilot ]]; then
-    cp "$JOBS/config.cluster.json" "$batch/config.json"
     command=(sbatch --parsable --wait "--export=ALL,AIJ_RUNNER_DIR=$JOBS" --exclusive --nodes=1 --ntasks=1 --hint=nomultithread
         "--partition=$NLIP_PARTITION" "--cpus-per-task=$NLIP_WORKERS" "--mem=${NLIP_JOB_MEMORY_GIB}G"
         --time=01:30:00 "--output=$JOBS/slurm-logs/pilot-$(basename "$batch")-%j.log"
         "$JOBS/jobslurm.sh" pilot "$batch" "$batch/config.json")
     {
-        printf '#!/usr/bin/env bash\nset -euo pipefail\ncd %q\nsource matrics.env\n' "$ROOT"
+        printf '#!/usr/bin/env bash\nset -euo pipefail\ncd %q\n' "$ROOT"
         printf 'export AIJ_PYTHON=%q\n' "$AIJ_PYTHON"
         printf 'export NLIP_PILOT_WORKERS=%q NLIP_PILOT_SECONDS=%q NLIP_PILOT_MEMORY_GIB=%q NLIP_WORKERS=%q\n' \
             "${NLIP_PILOT_WORKERS:-2}" "${NLIP_PILOT_SECONDS:-60}" "${NLIP_PILOT_MEMORY_GIB:-16}" "$NLIP_WORKERS"
@@ -37,10 +93,24 @@ if [[ $mode == pilot ]]; then
         printf 'exit "$status"\n'
     } > "$batch/submit.sh"
 else
-    "$AIJ_PYTHON" "$JOBS/internal/prepare.py" --matrix "$mode" --output "$batch"
+    "$AIJ_PYTHON" "$JOBS/internal/prepare.py" --config "$batch/config.json" --matrix "$mode" --output "$batch"
 fi
+# 保存本批实际设置，稍后改配置不会改变已经生成的提交计划。
 {
-    printf '#!/usr/bin/env bash\nset -euo pipefail\ncd %q\nsource matrics.env\n' "$ROOT"
+    printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+    for name in ENV_COMMANDS PATH AIJ_PYTHON SCIP_ROOT SCIP_LIBRARY_DIR GRB_LICENSE_FILE \
+        OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS \
+        NLIP_PILOT_WORKERS NLIP_PILOT_SECONDS NLIP_PILOT_MEMORY_GIB NLIP_WORKERS; do
+        if [[ -v $name ]]; then printf 'export %s=%q\n' "$name" "${!name}"; fi
+    done
+    printf 'unset UWRFLAGS\n'
+    printf 'if [[ -n ${ENV_COMMANDS:-} ]]; then eval "$ENV_COMMANDS"; fi\n'
+    cat "$batch/submit.sh"
+} > "$batch/submit.tmp"
+mv -- "$batch/submit.tmp" "$batch/submit.sh"
+
+{
+    printf '#!/usr/bin/env bash\nset -euo pipefail\ncd %q\n' "$ROOT"
     printf 'exec bash %q\n' "$batch/submit.sh"
 } > "$plan"
 printf '已准备 %s，结果目录：%s\n尚未提交。执行：bash 02_jobs/submit_all.sh\n' "$mode" "$batch"

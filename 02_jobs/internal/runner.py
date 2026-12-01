@@ -30,8 +30,13 @@ def available_cpus():
 def git_identity(code, executable='git'):
     def git(*args):
         return subprocess.check_output([executable, '-C', code, *args], text=True).strip()
+    paths = ['.']
+    # This entry point contains the operator-edited site configuration.
+    # Generated submission scripts and config snapshots record its selected settings.
+    if Path(code).resolve() == ROOT.resolve():
+        paths.append(':(exclude)submit_shell.sh')
     return {'commit': git('rev-parse', 'HEAD'),
-            'dirty': bool(git('status', '--porcelain', '--', code))}
+            'dirty': bool(git('status', '--porcelain', '--', *paths))}
 
 
 

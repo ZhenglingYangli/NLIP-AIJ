@@ -4,6 +4,7 @@ set -euo pipefail
 JOBS=${AIJ_RUNNER_DIR:?请通过生成的提交计划运行，Slurm 会复制本脚本到临时目录}
 cd "$JOBS/.."
 : "${AIJ_PYTHON:?请通过 submit_shell.sh 生成的计划提交}"
+if [[ -n ${ENV_COMMANDS:-} ]]; then eval "$ENV_COMMANDS"; fi
 echo "host=$(hostname) job=${SLURM_JOB_ID:-local}"
 mode=${1:?缺少作业模式}
 batch=${2:?缺少结果目录}

@@ -6,7 +6,7 @@ NLIPSat Toolkit core with AIJ statistics and Wallace-tree multiplication. The ma
 
 | Directory | Purpose |
 |---|---|
-| `00_benchmark/manifests/` | Fixed input lists; data paths are set in `matrics.env` |
+| `00_benchmark/manifests/` | Fixed input lists; data paths are set in the configuration block in `02_jobs/submit_shell.sh` |
 | `01_codes/` | Solver core, encoders, parsers and direct baselines |
 | `02_jobs/submit_shell.sh` | Prepare a pilot, main or decomposition submission plan |
 | `02_jobs/jobslurm.sh` | Shared compute-node entry point |
@@ -16,7 +16,11 @@ NLIPSat Toolkit core with AIJ statistics and Wallace-tree multiplication. The ma
 
 ## Run
 
-Copy `matrics.env.example` to `matrics.env` once and fill the actual environment, input and solver paths. Reuse existing installations. An existing env is preserved during updates; check it against the example. Keep existing MIPO data at its current path.
+Edit only the configuration block at the top of `02_jobs/submit_shell.sh`. It contains Python/module settings, data directories, solver paths, resource requests and budgets. Data can stay outside this repository. Reuse existing software installations.
+
+`NLIP_BENCHMARK_ROOT` contains `qplib_fully_passed/` and `smt_0_10/`; `NLIP_DIVERSE_ROOT` contains CNF files; `NLIP_MIPO_ROOT` contains MIPO JSON files. The fixed input lists remain in `00_benchmark/manifests/`.
+
+The generated JSON configuration is internal and should not be edited. Each prepared batch saves its own resolved configuration and runtime settings. Local edits to the shell configuration are allowed; solver and internal runner changes still require a commit before formal submission.
 
 ```bash
 bash 02_jobs/submit_shell.sh pilot
@@ -37,7 +41,7 @@ The shell entry points reuse the NLIP Python runner for per-instance process-tre
 After the formal jobs finish, use the result directory printed during preparation.
 
 ```bash
-source matrics.env
+source 02_jobs/submit_shell.sh
 "$AIJ_PYTHON" 03_sumup/export_results.py --campaign '02_jobs/results/main/ACTUAL_BATCH' --summarize
 ```
 
@@ -45,4 +49,4 @@ Raw logs, generated configuration, submission plans, local environments and raw 
 
 ## Deployment status
 
-The supplied MatriCS CaDiCaL path is filled in the env example. The supplied WMaxCDCL S6 and UWrMaxSAT competition launchers still require interface/mode adaptation before a MatriCS pilot; changing the directory layout does not complete that work. MaxHS and EvalMaxRes paths, site data paths and a full Gurobi license must also be confirmed. This layout change preserves the current solver modes and does not claim a completed cluster run.
+The supplied MatriCS CaDiCaL path is filled in the shell configuration block. The supplied WMaxCDCL S6 and UWrMaxSAT competition launchers still require interface/mode adaptation before a MatriCS pilot; changing the directory layout does not complete that work. MaxHS and EvalMaxRes paths, site data paths and a full Gurobi license must also be confirmed. This layout change preserves the current solver modes and does not claim a completed cluster run.

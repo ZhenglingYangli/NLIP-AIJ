@@ -21,8 +21,8 @@ def select(label, candidates, executable=False):
 
 def main():
     destination = ROOT / 'config.cluster.json'
-    source = destination if destination.exists() else ROOT / 'config.json'
-    config = json.loads(source.read_text())
+    # Rebuild from published defaults and the single shell configuration block.
+    config = json.loads((ROOT / 'config.json').read_text())
     config['code_root'] = str(ROOT.parent / '01_codes')
     config['manifest_root'] = str(ROOT.parent / '00_benchmark/manifests')
     software = Path(os.environ.get('NLIP_SOFTWARE', '/users/scherif/ComputeSpace/solvers'))
@@ -65,6 +65,17 @@ def main():
         config['families']['diverse']['input_root'] = os.environ['NLIP_DIVERSE_ROOT']
     if os.environ.get('NLIP_MIPO_ROOT'):
         config['families']['mipo']['input_root'] = os.environ['NLIP_MIPO_ROOT']
+    for field, variable in [('solve_seconds', 'NLIP_SOLVE_SECONDS'),
+                            ('verify_seconds', 'NLIP_VERIFY_SECONDS'),
+                            ('outer_seconds', 'NLIP_OUTER_SECONDS'),
+                            ('memory_gib', 'NLIP_MEMORY_GIB')]:
+        if os.environ.get(variable):
+            config['profiles']['formal'][field] = float(os.environ[variable])
+    limits = config['profiles']['formal']
+    if any(limits[k] <= 0 for k in ('solve_seconds', 'verify_seconds', 'outer_seconds', 'memory_gib')):
+        raise ValueError('formal budgets must be positive')
+    if limits['outer_seconds'] < limits['solve_seconds'] + limits['verify_seconds']:
+        raise ValueError('outer budget must cover solving and verification')
     # Only the resolved site config is local; committed source stays clean.
     destination.write_text(json.dumps(config, indent=2) + '\n')
     resolved = load_config(destination)
