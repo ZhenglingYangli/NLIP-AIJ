@@ -13,7 +13,7 @@ PILOT_INPUTS = {
 }
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT.parent / 'codes'))
+sys.path.insert(0, str(ROOT.parent / '01_codes'))
 from solver.config import MAINLINE_OPTIONS
 
 

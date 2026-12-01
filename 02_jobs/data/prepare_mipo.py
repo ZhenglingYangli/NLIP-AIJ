@@ -14,7 +14,7 @@ def main():
     ap.add_argument('--archive', type=Path, required=True, help='manually downloaded authors archive')
     ap.add_argument('--output', type=Path, default=ROOT / 'benchmarks/mipo')
     a = ap.parse_args()
-    manifest = ROOT / 'benchmarks/manifests/mipo_list.txt'
+    manifest = ROOT / '00_benchmark/manifests/mipo_list.txt'
     names = manifest.read_text().splitlines()
     with tempfile.TemporaryDirectory(prefix='aij-mipo-') as tmp:
         archive = a.archive

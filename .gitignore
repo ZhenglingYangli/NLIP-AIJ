@@ -2,34 +2,24 @@ __pycache__/
 *.py[cod]
 .venv*/
 *.egg-info/
-/codes/build/
-/codes/dist/
+/01_codes/build/
+/01_codes/dist/
+/02_jobs/results/
+/02_jobs/slurm-logs/
+/02_jobs/submit_all.sh
+/02_jobs/config.cluster.json
+/02_jobs/config.ubuntu.json
+/00_benchmark/mipo/
 /results/
 /solvers/
-/benchmarks/mipo/
-jobs/config.cluster.json
-jobs/config.ubuntu.json
-
-# Development checks and unused experiment routes stay on the server.
 /tests/
-/codes/tests/
+/01_codes/tests/
 /matrics.env
-
-/codes/baselines/optimization_baselines.py
-/codes/baselines/diverse_baseline.py
-/codes/baselines/run_nlip_sat.py
-/codes/examples/api_example.py
-/benchmarks/smt_candidates.txt
-
 /tmp/
 *.log
+/NLIP_GUIDE.md
 
-# Private operating documentation.
-/MATRICS_GUIDE.md
-/codes/README.md
-/benchmarks/README.md
-
-# Private operating documentation.
-/MATRICS_GUIDE.md
-/codes/README.md
-/benchmarks/README.md
+# Existing local data/configuration retained during the layout upgrade
+/benchmarks/mipo/
+/jobs/config.cluster.json
+/jobs/config.ubuntu.json

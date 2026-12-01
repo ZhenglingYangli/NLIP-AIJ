@@ -100,7 +100,7 @@ def analyze(folder, plots=True):
     limits = plan.get('limits')
     if limits is None:
         import sys
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "jobs"))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "02_jobs"))
         from internal.experiment import load_config
         limits = load_config(plan['config'])['profiles'][plan['profile']]
     cutoff = float(limits['solve_seconds'])

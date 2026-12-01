@@ -6,6 +6,8 @@ from pathlib import Path
 import shlex
 import os
 import subprocess
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from internal.experiment import ROOT, configuration_tasks, default_config, load_config, make_jobs
 from internal.runner import git_identity
 
@@ -24,21 +26,23 @@ def write_submission(plan, output, wall_hours):
     exports = f'--export=ALL,AIJ_RUNNER_DIR={ROOT},AIJ_CAMPAIGN={output}'
     wall_time = '00:05:00' if plan['profile'] == 'smoke' else f'{wall_hours // 24}-{wall_hours % 24:02d}:00:00'
     command = [
-        'sbatch', '--parsable', f'--partition={plan["partition"]}',
+        'sbatch', '--parsable', '--nodes=1', '--ntasks=1', '--hint=nomultithread', f'--partition={plan["partition"]}',
         f'--array=0-{plan["configuration_jobs"] - 1}%{plan["concurrent_jobs"]}',
         f'--cpus-per-task={plan["workers"]}', f'--mem={plan["memory_gib"]}G',
         '--signal=B:TERM@60',
         f'--time={wall_time}',
         f'--output={output}/slurm-%A_%a.log', exports,
-        str(ROOT / 'internal/run_slurm.sh'),
+        str(ROOT / 'jobslurm.sh'), 'campaign', str(output),
     ]
     if plan['profile'] == 'formal':
         command.insert(1, '--exclusive')
     analysis = [
-        '--parsable', f'--output={output}/analysis-%j.log', exports,
-        str(ROOT.parent / 'sumup/run_campaign_analysis.sh'),
+        '--parsable', f'--partition={plan["partition"]}', '--nodes=1', '--ntasks=1',
+        '--cpus-per-task=1', '--mem=4G', '--time=00:30:00',
+        f'--output={output}/analysis-%j.log', exports,
+        str(ROOT / 'jobslurm.sh'), 'analysis', str(output),
     ]
-    check = [str(ROOT / 'goSolver.py'),
+    check = [str(ROOT / 'internal/run.py'),
              '--campaign', str(output), '--check-code']
     script = f'''#!/usr/bin/env bash
 set -euo pipefail
@@ -73,13 +77,15 @@ def main():
     ap.add_argument('--concurrent-jobs',type=int,default=CONCURRENT_JOBS)
     ap.add_argument('--memory-gib',type=int,help='default 970 GiB for 60 formal workers; sized from worker budgets')
     a=ap.parse_args()
+    if a.output is not None:
+        (a.output / "submit.sh").unlink(missing_ok=True)
     if a.workers is None:
         a.workers = PARALLEL_NUM if a.profile == 'formal' else 1
     if a.config is None:
         a.config=str(default_config())
     if a.output is None:
         name=a.matrix if a.profile=='formal' else 'smoke-'+a.matrix
-        a.output=ROOT.parent/'results'/name
+        a.output=ROOT/'results'/name
     config=load_config(a.config)
     subprocess.run([config['python'], str(ROOT / 'tools/check_environment.py')], check=True)
     if a.memory_gib is None and a.profile == 'formal' and os.environ.get('NLIP_JOB_MEMORY_GIB'):

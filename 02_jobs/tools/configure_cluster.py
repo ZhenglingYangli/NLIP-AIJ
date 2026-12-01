@@ -23,6 +23,8 @@ def main():
     destination = ROOT / 'config.cluster.json'
     source = destination if destination.exists() else ROOT / 'config.json'
     config = json.loads(source.read_text())
+    config['code_root'] = str(ROOT.parent / '01_codes')
+    config['manifest_root'] = str(ROOT.parent / '00_benchmark/manifests')
     software = Path(os.environ.get('NLIP_SOFTWARE', '/users/scherif/ComputeSpace/solvers'))
     # Keep the selected virtual-environment path: resolving its symlink would
     # replace .venv/bin/python with the system interpreter outside that venv.

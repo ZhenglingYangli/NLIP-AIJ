@@ -1,8 +1,8 @@
 {
-  "code_root": "../codes",
+  "code_root": "../01_codes",
   "python": "../.venv-solvers/bin/python",
   "benchmark_root": "/CHANGE_ME/benchmarks",
-  "manifest_root": "../benchmarks/manifests",
+  "manifest_root": "../00_benchmark/manifests",
   "solver_paths": {
     "MAXHS": "/users/scherif/ComputeSpace/solvers/bin/maxhs",
     "WMAXCDCL": "/users/scherif/ComputeSpace/solvers/bin/wmaxcdcl_static",

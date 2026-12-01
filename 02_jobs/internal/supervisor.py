@@ -8,7 +8,7 @@ import threading
 import time
 import psutil
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "codes"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "01_codes"))
 from telemetry import merge
 
 

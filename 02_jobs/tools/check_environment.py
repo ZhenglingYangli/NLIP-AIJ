@@ -57,8 +57,8 @@ def main():
     parser.add_argument('--install-missing', action='store_true')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
-    packages = list(requirements(root / 'jobs/requirements.txt'))
-    packages += list(requirements(root / 'sumup/requirements-analysis.txt'))
+    packages = list(requirements(root / '02_jobs/requirements.txt'))
+    packages += list(requirements(root / '03_sumup/requirements-analysis.txt'))
     print(f'当前 Python：{sys.executable}')
     missing, problems = inspect(packages)
     if missing and args.install_missing:

@@ -5,8 +5,6 @@ from fractions import Fraction
 import json
 import os
 from pathlib import Path
-import shlex
-import subprocess
 import tempfile
 
 from internal.experiment import ROOT, default_config, load_config, make_jobs
@@ -71,7 +69,6 @@ def check_results(output, jobs):
 def pilot(argv):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--config', default=str(default_config()))
-    ap.add_argument('--local', action='store_true', help='execute on this host instead of submitting to Slurm')
     ap.add_argument('--workers', type=int, default=2)
     ap.add_argument('--required-cores', type=int, default=0)
     ap.add_argument('--memory-gib', type=float, default=16)
@@ -82,25 +79,6 @@ def pilot(argv):
     output.mkdir(parents=True, exist_ok=True)
     print('Pilot output:', output, flush=True)
     config = load_config(a.config)
-    if not a.local:
-        cores = int(os.environ.get('NLIP_WORKERS', '60'))
-        command = [config['python'], str(ROOT / 'goSolver.py'), 'pilot', '--local',
-                   '--config', str(Path(a.config).resolve()), '--output', str(output),
-                   '--workers', str(a.workers), '--required-cores', str(cores),
-                   '--memory-gib', str(a.memory_gib), '--seconds', str(a.seconds)]
-        script = output / 'pilot.sh'
-        script.write_text('#!/usr/bin/env bash\nset -euo pipefail\nexec ' + shlex.join(command) + '\n')
-        submitted = subprocess.run(['sbatch', '--parsable', '--wait', '--exclusive', '--nodes=1', '--ntasks=1',
-            '--hint=nomultithread', '--partition=' + os.environ.get('NLIP_PARTITION', 'bigmem-amd'),
-            '--cpus-per-task=' + str(cores), '--mem=' + os.environ.get('NLIP_JOB_MEMORY_GIB', '970') + 'G',
-            '--time=01:30:00', '--output=' + str(output / 'slurm.log'), str(script)], text=True, capture_output=True)
-        (output / 'submission.txt').write_text(submitted.stdout + submitted.stderr)
-        report = output / 'test-result.json'
-        if submitted.returncode or not report.exists():
-            print('TEST FAILED\n' + submitted.stdout + submitted.stderr + '\nLog: ' + str(output / 'slurm.log'))
-            return 1
-        print((output / 'test-result.txt').read_text())
-        return 0 if json.loads(report.read_text())['passed'] else 1
     from internal.runner import available_cpus, run_jobs
     try:
         cpus = available_cpus()
@@ -124,6 +102,6 @@ def pilot(argv):
 
 
 def _results_dir():
-    folder = ROOT.parent / 'results'
-    folder.mkdir(exist_ok=True)
+    folder = ROOT / 'results/pilot'
+    folder.mkdir(parents=True, exist_ok=True)
     return folder

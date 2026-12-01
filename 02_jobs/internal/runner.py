@@ -108,7 +108,7 @@ def run_jobs(config, jobs, *, profile, matrix, workers, output=None, resume=Fals
             size=stat.st_size, modified_ns=stat.st_mtime_ns,
             arguments=config.get('external_solver_args', {}).get(solver, []))
     versions['external_solvers'] = external_identity
-    if profile == 'formal' and 'GUROBI' in selected:
+    if profile in ('formal', 'pilot') and 'GUROBI' in selected:
         probe = '''import gurobipy as gp
 with gp.Env(params={'OutputFlag':0}) as env, gp.Model(env=env) as m:
  m.Params.Threads=1
@@ -125,7 +125,7 @@ with gp.Env(params={'OutputFlag':0}) as env, gp.Model(env=env) as m:
                 'workers': workers, 'cpus': cpus[:workers], 'code': identity,
                 'execution_code': execution_identity,
                 'versions': versions, 'host': platform.node(), 'platform': platform.platform(), 'cpu_model': cpu_model}
-    output = (output or ROOT / '../results' /
+    output = (output or ROOT / 'results' / profile /
               (profile + '-' + matrix + '-' + datetime.now().strftime('%Y%m%d-%H%M%S'))).resolve()
     output.mkdir(parents=True, exist_ok=True)
     import fcntl
@@ -190,7 +190,7 @@ with gp.Env(params={'OutputFlag':0}) as env, gp.Model(env=env) as m:
         stop.set()
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
-    subprocess.run([config["python"], str(ROOT.parent / "sumup/summarize.py"), str(output)], check=True)
+    subprocess.run([config["python"], str(ROOT.parent / "03_sumup/summarize.py"), str(output)], check=True)
     print('Results:', output)
     if profile in ('smoke', 'pilot'):
         from internal.testing import check_results
