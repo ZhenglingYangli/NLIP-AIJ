@@ -1,6 +1,6 @@
 # NLIP-AIJ 实验方案与运行步骤
 
-> 2026.12.06　代码仓库为 [NLIP-Journal-Artifact-](https://github.com/ZhenglingYangli/NLIP-Journal-Artifact-)
+> 2026.12.06　代码仓库为 [NLIP-AIJ](https://github.com/ZhenglingYangli/NLIP-AIJ)
 
 ## 一、实验方案
 
@@ -108,7 +108,7 @@ git pull --ff-only origin main
 只有尚未克隆时才执行：
 
 ```bash
-git clone https://github.com/ZhenglingYangli/NLIP-Journal-Artifact-.git \
+git clone https://github.com/ZhenglingYangli/NLIP-AIJ.git \
   '/scratch/scherif/NLIP/AIJ/repo'
 cd '/scratch/scherif/NLIP/AIJ/repo'
 ```
