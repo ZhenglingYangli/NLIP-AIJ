@@ -50,7 +50,7 @@ def export_legacy(folder, groups, cutoff):
                 enc, r['solver'], r['status'], r['objective_exact'], r['maxsat_cost'], r['num_variables'],
                 r['num_hard_clauses'], r['num_soft_clauses'], r['top_weight'], r['read_seconds'], r['encode_seconds'], r['backend_seconds'],
                 r['solve_wall_seconds'], r['solve_wall_seconds'], r['verified'], int(success(r, cutoff))])))
-        write_csv(folder / f'NLIP_{family_names[family]}_{method}.csv', rows, fields)
+        write_csv(folder / f'NLIP_{family_names.get(family, family)}_{method}.csv', rows, fields)
 
 
 def make_plots(folder, groups, cutoff):

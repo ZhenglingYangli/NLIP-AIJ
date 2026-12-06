@@ -1,7 +1,7 @@
 {
   "code_root": "../01_codes",
-  "python": "../.venv-solvers/bin/python",
-  "benchmark_root": "/CHANGE_ME/benchmarks",
+  "python": "/users/scherif/ComputeSpace/solvers/nlip-python311/bin/python",
+  "benchmark_root": "/scratch/scherif/NLIP/benchmarks",
   "manifest_root": "../00_benchmark/manifests",
   "solver_paths": {
     "MAXHS": "/users/scherif/ComputeSpace/solvers/bin/maxhs",
@@ -69,8 +69,98 @@
       "smoke_expected": {
         "status": "OPTIMAL",
         "objective_exact": "-1/2"
+      }
+    },
+    "minlplib": {
+      "task": "optimization",
+      "directory": "minlplib",
+      "extension": ".json",
+      "manifest": "minlplib_list.txt",
+      "smoke_file": "quartic.json",
+      "smoke_expected": {
+        "status": "OPTIMAL",
+        "objective_exact": "-1/2"
       },
-      "input_root": "../benchmarks/mipo"
+      "encoding_options": {
+        "preprocess_scale_limit": 1000000000000000000000000000000
+      }
+    },
+    "ckp_dks": {
+      "task": "optimization",
+      "directory": "ckp_dks",
+      "extension": ".json",
+      "manifest": "ckp_dks_list.txt",
+      "smoke_file": "quartic.json",
+      "smoke_expected": {
+        "status": "OPTIMAL",
+        "objective_exact": "-1/2"
+      }
+    },
+    "ckp_classical": {
+      "task": "optimization",
+      "directory": "ckp_classical",
+      "extension": ".json",
+      "manifest": "ckp_classical_list.txt",
+      "smoke_file": "quartic.json",
+      "smoke_expected": {
+        "status": "OPTIMAL",
+        "objective_exact": "-1/2"
+      }
+    },
+    "keeloq": {
+      "task": "optimization",
+      "directory": "keeloq",
+      "extension": ".json",
+      "manifest": "keeloq_list.txt",
+      "smoke_file": "quartic.json",
+      "smoke_expected": {
+        "status": "OPTIMAL",
+        "objective_exact": "-1/2"
+      }
+    },
+    "aes": {
+      "task": "optimization",
+      "directory": "aes",
+      "extension": ".json",
+      "manifest": "aes_list.txt",
+      "smoke_file": "quartic.json",
+      "smoke_expected": {
+        "status": "OPTIMAL",
+        "objective_exact": "-1/2"
+      }
+    },
+    "hadamard": {
+      "task": "optimization",
+      "directory": "hadamard",
+      "extension": ".json",
+      "manifest": "hadamard_list.txt",
+      "smoke_file": "quartic.json",
+      "smoke_expected": {
+        "status": "OPTIMAL",
+        "objective_exact": "-1/2"
+      }
+    },
+    "vision": {
+      "task": "optimization",
+      "directory": "vision",
+      "extension": ".json",
+      "manifest": "vision_list.txt",
+      "smoke_file": "quartic.json",
+      "smoke_expected": {
+        "status": "OPTIMAL",
+        "objective_exact": "-1/2"
+      }
+    },
+    "packing3d": {
+      "task": "optimization",
+      "directory": "packing3d",
+      "extension": ".json",
+      "manifest": "packing3d_list.txt",
+      "smoke_file": "quartic.json",
+      "smoke_expected": {
+        "status": "OPTIMAL",
+        "objective_exact": "-1/2"
+      }
     }
   },
   "solver_metadata": {

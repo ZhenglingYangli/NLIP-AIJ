@@ -17,7 +17,7 @@ def main():
     config = load_config(args.config)
     sys.path.insert(0,config['code_root'])
     from nlipsat import load_problem
-    jobs=make_jobs(config,'formal','main',['qplib','diverse','mipo','smt'])
+    jobs=make_jobs(config,'formal','main',list(config['families']))
     result={'jobs':len(jobs),'by_family':dict(Counter(j['family'] for j in jobs)), 'inputs':{}}
     seen=set()
     for j in jobs:

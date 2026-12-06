@@ -6,20 +6,21 @@ JOBS=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd "$JOBS/.." && pwd -P)
 
 # ================= 配置区：通常只修改这里 =================
-# 1. 环境。已有同版本 Python 环境直接填写其绝对路径。
+# 1. 环境。MatriCS先 module load python/3.11.7；项目虚拟环境只隔离依赖。
 # 按需先用 module avail python / module avail gcc 查询模块；不用模块则留空。
-# 示例 ENV_COMMANDS='module load PYTHON_312_MODULE GCC_MODULE'，替换为本站真实名称。
+# 示例 ENV_COMMANDS='module load python/3.11.7'；编译所需模块按本站配置添加。
 export ENV_COMMANDS=''
 export NLIP_PROJECT="$ROOT"
-export NLIP_BOOTSTRAP_PYTHON='python3.12'
-export AIJ_PYTHON="$ROOT/.venv-solvers/bin/python"
+export NLIP_BOOTSTRAP_PYTHON='/softs/new-install/python/3.11.7/bin/python3'
+export AIJ_PYTHON='/users/scherif/ComputeSpace/solvers/nlip-python311/bin/python'
 
 # 2. 数据。可放在项目之外，不需要复制进来；名单见 00_benchmark/manifests/。
-# BENCHMARK_ROOT 下有 qplib_fully_passed/ 和 smt_0_10/；另两项分别放 CNF 和 MIPO JSON。
-# 修改前两项 CHANGE_ME；MIPO 预填旧数据位置，已有数据在别处则改为实际绝对路径。
-export NLIP_BENCHMARK_ROOT='/CHANGE_ME/benchmarks'
-export NLIP_DIVERSE_ROOT='/CHANGE_ME/diverse_sat'
-export NLIP_MIPO_ROOT="$ROOT/benchmarks/mipo"
+# BENCHMARK_ROOT 下放各数据家族目录；新增 JSON 目录为 hadamard/、vision/、packing3d/。
+# 其余目录名见 config.json，名单见 00_benchmark/manifests/；DiverseSAT 与 MIPO 可单独指定路径。
+# 已填 MatriCS 整理后的共享数据位置；数据在别处时改为实际绝对路径。
+export NLIP_BENCHMARK_ROOT='/scratch/scherif/NLIP/benchmarks'
+export NLIP_DIVERSE_ROOT='/scratch/scherif/NLIP/benchmarks/diverse_sat'
+export NLIP_MIPO_ROOT='/scratch/scherif/NLIP/benchmarks/mipo'
 
 # 3. 求解器。优先复用已有安装，新安装仍放在共享 solvers 目录。
 # 已填学长提供的三个入口；MaxHS、EvalMaxRes/nuwls 的实际位置需要确认。
@@ -37,12 +38,12 @@ export NLIP_CADICAL='/scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/
 export SCIP_ROOT="$NLIP_SOFTWARE/scip"
 # export GRB_LICENSE_FILE='/实际位置/gurobi.lic'
 
-# 5. 正式资源与预算。每个配置独占一节点，60 个单核实例并发，最多同时 2 个配置。
+# 5. 正式资源与预算。每个配置独占一节点，60 个单核实例并发，最多同时 1 个配置。
 # 同账户运行其他项目时协调并发。时间单位为秒，内存单位为 GiB。
 export NLIP_PARTITION=bigmem-amd
 export NLIP_WORKERS=60
 export NLIP_JOB_MEMORY_GIB=970
-export NLIP_CONCURRENT_JOBS=2
+export NLIP_CONCURRENT_JOBS=1
 export NLIP_SOLVE_SECONDS=3600
 export NLIP_VERIFY_SECONDS=120
 export NLIP_OUTER_SECONDS=4000

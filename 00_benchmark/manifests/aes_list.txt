@@ -1,0 +1,6 @@
+aes_8bit_prob_tasca_2set.json
+aes_8bit_prob_tasca_3set.json
+aes_8bit_tasca_2set.json
+aes_8bit_tasca_3set.json
+aes_8bit_template_tasca_256support.json
+aes_8bit_template_tasca_90support.json

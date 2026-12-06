@@ -17,7 +17,6 @@ __pycache__/
 /matrics.env
 /tmp/
 *.log
-/NLIP_GUIDE.md
 
 # Existing local data/configuration retained during the layout upgrade
 /benchmarks/mipo/

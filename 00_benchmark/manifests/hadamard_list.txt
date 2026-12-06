@@ -1,0 +1,6 @@
+hadamard_4.json
+hadamard_5.json
+hadamard_6.json
+hadamard_7.json
+hadamard_8.json
+hadamard_9.json

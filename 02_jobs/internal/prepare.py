@@ -13,7 +13,7 @@ from internal.runner import git_identity
 
 PARALLEL_NUM = int(os.environ.get('NLIP_WORKERS', '60'))
 PARTITION = os.environ.get('NLIP_PARTITION', 'bigmem-amd')
-CONCURRENT_JOBS = int(os.environ.get('NLIP_CONCURRENT_JOBS', '2'))
+CONCURRENT_JOBS = int(os.environ.get('NLIP_CONCURRENT_JOBS', '1'))
 
 PARTITION_LIMITS = {
     'normal': (28, 125, 360, 4),

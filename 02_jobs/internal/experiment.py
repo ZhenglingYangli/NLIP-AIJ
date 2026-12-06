@@ -8,7 +8,7 @@ import sys
 PILOT_INPUTS = {
     'qplib': 'QPLIB_3562.qplib',
     'diverse': 'flat30-1.cnf',
-    'mipo': 'instance_10_10_-10_10_100_5.json',
+    'mipo': 'instance_10_10_-10_10_100_0.json',
     'smt': 'problem-005612.cvc.1.smt2',
 }
 
@@ -28,7 +28,7 @@ def methods(task, matrix, family=None):
         backends = ['CADICAL']
     else:
         baselines = [{'id': s.lower(), 'solver': s}
-                     for s in ['SCIP-NATIVE', 'Z3', 'CP-SAT', 'GUROBI']]
+                     for s in ['SCIP-NATIVE', 'SCIP-MILP', 'Z3', 'CP-SAT', 'GUROBI']]
         backends = ['MAXHS', 'WMAXCDCL', 'UWRMAXSAT', 'EVALMAXRES']
     if matrix == 'baselines':
         return baselines
@@ -45,6 +45,13 @@ def methods(task, matrix, family=None):
                       'options': dict(MAINLINE_OPTIONS)}
                      for s in backends]
     return variants + baselines
+
+
+def family_methods(config, family, matrix):
+    desc = config['families'][family]
+    selected = methods(desc['task'], matrix, family)
+    return [dict(m, options={**desc.get('encoding_options', {}), **m.get('options', {})})
+            if 'encoding' in m else m for m in selected]
 
 
 def resolve(value):
@@ -98,7 +105,7 @@ def make_jobs(config, profile, matrix, families):
                 if len(matches) != 1:
                     raise ValueError(f'{family}/{name}: expected one input, found {len(matches)}; search directory: {directory}')
                 files.append(matches[0])
-        selected_methods = methods(desc['task'], matrix, family)
+        selected_methods = family_methods(config, family, matrix)
         identifiers = {method['id']: job_ids(family, method['id'], len(files)) for method in selected_methods}
         for index, path in enumerate(files):
             for method in selected_methods:
@@ -120,7 +127,7 @@ def configuration_tasks(config, profile, matrix):
     tasks = []
     for family, desc in config['families'].items():
         count = 1 if profile == 'smoke' else len(manifest_names(config, family))
-        for method in methods(desc['task'], matrix, family):
+        for method in family_methods(config, family, matrix):
             tasks.append({'key': family + '-' + method['id'], 'family': family, 'method': method,
                           'job_ids': job_ids(family, method['id'], count)})
     ids = [job_id for task in tasks for job_id in task['job_ids']]

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--archive', type=Path, required=True, help='manually downloaded authors archive')
-    ap.add_argument('--output', type=Path, default=ROOT / 'benchmarks/mipo')
+    ap.add_argument('--output', type=Path, default=Path('/scratch/scherif/NLIP/benchmarks/mipo'))
     a = ap.parse_args()
     manifest = ROOT / '00_benchmark/manifests/mipo_list.txt'
     names = manifest.read_text().splitlines()
@@ -29,8 +29,8 @@ def main():
                     raise ValueError('duplicate input: ' + name)
                 source.write_bytes(tar.extractfile(member).read())
                 models[name] = convert(source)
-        if len(models) != 870 or set(models) != set(names):
-            raise ValueError('authors archive does not match the fixed 870-instance manifest')
+        if len(models) != 870 or not names or not set(names) <= set(models):
+            raise ValueError('authors archive is incomplete or does not contain the selected manifest')
         a.output.mkdir(parents=True, exist_ok=True)
         for name in names:
             target = a.output / name
@@ -38,7 +38,7 @@ def main():
                 raise ValueError('existing input differs from published TXT: ' + str(target))
         for name in names:
             (a.output / name).write_text(json.dumps(models[name], separators=(',', ':')) + '\n', encoding='utf-8')
-    print(f'Ready: 870 exact TXT models in {a.output.resolve()}')
+    print(f'Ready: {len(names)} selected exact TXT models in {a.output.resolve()}')
 
 
 if __name__ == '__main__':

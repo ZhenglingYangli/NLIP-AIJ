@@ -1,0 +1,155 @@
+# MatriCS 独立转换与交接
+
+代码从 GitHub 更新，数据单独上传。当前正式清单为879个输入。这里只准备编码环境、检查完整公式并导出WCNF/CNF，不需要安装外部MaxSAT求解器或商业基线。
+
+## 1. 本地上传新增数据
+
+在 Windows PowerShell 执行。`matrics_sami` 是已有 SSH 别名。
+
+```powershell
+scp 'D:\Users\yang\Documents\ChatGPT\NLIP-AIJ\AIJ写作\04-AIJ实验运行\NLIP-private-handoff\NLIP-benchmark-additions.tar.gz' matrics_sami:/scratch/scherif/NLIP/AIJ/
+```
+
+包内只有223个JSON，按 `minlplib`、`ckp_dks`、`ckp_classical`、`keeloq`、`aes`、`hadamard`、`vision`、`packing3d` 八个目录组织。原有QPLIB137、DiverseSAT108、SMT150及清单选中的MIPO261继续复用共享目录。MIPO的其他原始文件保留。
+
+## 2. MatriCS 更新代码并放置数据
+
+在已登录的MatriCS终端执行。先确认没有正在使用NLIP仓库的作业；其他项目的作业不受这次更新影响。若Git报告本地修改冲突，停止并保留修改，不使用reset覆盖。
+
+```bash
+bash <<'BASH'
+set -euo pipefail
+REPO='/scratch/scherif/NLIP/AIJ/repo'
+git -C "$REPO" status --short
+git -C "$REPO" pull --ff-only origin main
+git -C "$REPO" log -1 --oneline
+mkdir -p /scratch/scherif/NLIP/benchmarks
+tar --skip-old-files -xzf /scratch/scherif/NLIP/AIJ/NLIP-benchmark-additions.tar.gz \
+    -C /scratch/scherif/NLIP/benchmarks
+BASH
+```
+
+目录关系如下。SAT26不再写入新结果，已有 `SAT26/benchmarks` 链接继续指向共享数据。
+
+```text
+/scratch/scherif/NLIP/
+  SAT26/                         历史代码和实验
+  benchmarks/                    十二类共享输入
+  AIJ/
+    repo/                        GitHub checkout
+      00_benchmark/manifests/   879个输入的固定清单
+      01_codes/                编码和求解核心
+      02_jobs/                 端到端实验入口
+      03_sumup/                汇总工具
+      NLIP-instance-export/    本次使用的独立转换入口
+        results/               转换批次，Git忽略
+    archive/                     原有历史文件
+```
+
+独立工具现在随仓库更新，不需要再复制到另一份 `AIJ/NLIP-instance-export`。若以前已经有这个旧目录及结果，保留原样，本次进入 `repo/NLIP-instance-export`。
+
+## 3. 复用 Python 3.11.7，安装编码依赖
+
+服务器已有Python模块，项目虚拟环境只用于隔离依赖，不下载另一个Python。环境路径已填好。
+
+```bash
+module load python/3.11.7
+bash <<'BASH'
+set -euo pipefail
+REPO='/scratch/scherif/NLIP/AIJ/repo'
+NLIP_VENV='/users/scherif/ComputeSpace/solvers/nlip-python311'
+if [ ! -x "$NLIP_VENV/bin/python" ]; then
+    /softs/new-install/python/3.11.7/bin/python3 -m venv "$NLIP_VENV"
+fi
+"$NLIP_VENV/bin/python" -m pip install -r "$REPO/02_jobs/requirements-core.txt"
+"$NLIP_VENV/bin/python" - <<'PY'
+import sys, importlib.metadata as m
+from pysat.solvers import Solver
+import pindakaas, z3, psutil
+assert sys.version_info[:2] == (3, 11)
+expected={'python-sat':'1.9.dev24','pindakaas':'0.6.1','z3-solver':'5.4.1.0','psutil':'7.2.2'}
+assert all(m.version(p)==v for p,v in expected.items())
+with Solver(name='g4',bootstrap_with=[[1]]) as s:
+    assert s.solve()
+print(sys.executable)
+print(expected)
+print('ENCODING ENVIRONMENT READY')
+PY
+BASH
+```
+
+如环境和数据位置不同，只修改 `NLIP-instance-export/submit_shell.sh` 开头的 `REPO`、`PYTHON`、`BENCHMARK_ROOT`。模块可填写 `ENV_COMMANDS`。默认路径与上面一致。
+
+## 4. 确认输入齐全，运行小例
+
+先用清单定位输入，不解析或重新验证879个模型。应输出各家族数量及 `INPUTS READY: 879`。
+
+```bash
+/users/scherif/ComputeSpace/solvers/nlip-python311/bin/python - <<'PY'
+from pathlib import Path
+import json,sys
+repo=Path('/scratch/scherif/NLIP/AIJ/repo')
+sys.path.insert(0,str(repo/'02_jobs'))
+from internal.experiment import load_config,make_jobs
+c=load_config(repo/'02_jobs/config.json')
+jobs=make_jobs(c,'formal','main',list(c['families']))
+counts={f:len({j['input'] for j in jobs if j['family']==f}) for f in c['families']}
+print(json.dumps(counts,indent=2))
+assert sum(counts.values())==879
+print('INPUTS READY: 879')
+PY
+```
+
+随后提交小例。每次都是先生成计划，再提交最新计划。
+
+```bash
+module load python/3.11.7
+cd /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export
+bash submit_shell.sh smoke
+bash submit_all.sh
+squeue -u "$USER"
+```
+
+预期40份小例公式。记住准备命令输出的 `batch` 路径；作业结束后执行 `cat '实际batch路径/summary.json'`，应为40项 `ENCODED`。这是站点环境检查，不代表完整大实例均能完成。
+
+## 5. AES 完整编码检查
+
+小例成功后执行。目前这一步仍待MatriCS实际结果，发布代码不代表已经通过。
+
+```bash
+cd /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export
+bash submit_shell.sh aes-check
+bash submit_all.sh
+squeue -u "$USER"
+```
+
+预期18份公式。作业申请一个 `bigmem-amd` 独占节点、18核、290G、3小时。每份编码最多3600秒和16GiB RSS，编码后逐份以120秒和16GiB检查作者赋值、目标恢复和原问题回代。编码前不固定原变量。
+
+作业结束后，将实际批次路径填入并查看。
+
+```bash
+BATCH='/填入准备命令输出的aes-check批次路径'
+cat "$BATCH/summary.json"
+cat "$BATCH/aes-check.json"
+tail -n 25 "$BATCH"/slurm-*.log
+```
+
+通过条件是18项 `ENCODED`，`aes-check.json` 的 `passed` 为 `true`，18项检查均为 `CHECKED`，日志出现 `AES CHECK PASSED`。如有TIMEOUT/OOM/INVALID，保留结果并据此处理，不能只看Slurm作业完成状态。
+
+## 6. 正式转换与交接
+
+上述站点检查完成后再准备正式批次。
+
+```bash
+cd /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export
+bash submit_shell.sh formal
+bash submit_all.sh
+```
+
+预期3459份公式计划，包括3048份主编码和411份共享消融。默认一个 `bigmem-amd` 独占节点、60个实例并发、970G、60小时作业上限；每实例3600秒和16GiB RSS。作业时限是预算上限，不是运行时间预测。不要同时提交第二个正式NLIP批次。
+
+转换结果保存在准备命令显示的批次目录。完整交接该目录，保留 `plan.json`、`encoding_results.csv`、`summary.json`、各任务的 `result.json`、公式和 `recovery.pkl`。WCNF对应优化任务，CNF对应判定任务；失败任务保留状态和日志。
+
+下一阶段的求解预算必须为 `max(0, 3600 - encode_wall_seconds)`，总时间为转换时间加求解墙钟时间。验解另计120秒。相同公式交给不同求解器时，每条结果都计完整的转换时间。
+
+当前工具已实现导出和计时，尚未实现读取这些导出批次的自动扣时求解入口。不要只把WCNF交给后端并重新给它3600秒。完整端到端实验入口及求解器部署见 [NLIP_GUIDE.md](NLIP_GUIDE.md)，其外部求解器待办不阻塞本次转换。

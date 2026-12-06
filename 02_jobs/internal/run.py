@@ -12,7 +12,7 @@ from internal.experiment import default_config, load_config, make_jobs
 
 def run_campaign():
     """Execute or check one configuration from a prepared Slurm campaign."""
-    from internal.experiment import ROOT, methods
+    from internal.experiment import ROOT, family_methods
     from internal.runner import git_identity, run_jobs
     ap=argparse.ArgumentParser()
     ap.add_argument('--campaign',required=True,type=Path)
@@ -31,7 +31,7 @@ def run_campaign():
         return
     if a.index is None or not 0<=a.index<len(plan['tasks']): raise ValueError('invalid configuration index')
     task=plan['tasks'][a.index]; desc=config['families'][task['family']]
-    current=next(m for m in methods(desc['task'],plan['matrix'],task['family']) if m['id']==task['method']['id'])
+    current=next(m for m in family_methods(config, task['family'], plan['matrix']) if m['id']==task['method']['id'])
     if current!=task['method']: raise ValueError('method changed after preparing campaign')
     names=(Path(config['manifest_root'])/desc['manifest']).read_text().splitlines()
     if names!=plan['manifests'][task['family']]: raise ValueError('manifest changed after preparing campaign')
@@ -53,13 +53,13 @@ def main():
         return run_campaign()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('action', nargs='?', choices=['test', 'run'], help='test a bundled instance or run one formal configuration')
-    ap.add_argument('family', nargs='?', choices=['qplib', 'diverse', 'mipo', 'smt', 'all'])
+    ap.add_argument('family', nargs='?', help='configured family, or all')
     ap.add_argument('method', nargs='?', help='method id, e.g. bin-wmaxcdcl or bin-cadical')
     ap.add_argument('--config')
     ap.add_argument('--print-python', action='store_true', help='print the configured interpreter without planning or solving')
     ap.add_argument('--profile', choices=['smoke', 'formal'], default='smoke')
     ap.add_argument('--matrix', choices=['main', 'decomposition', 'baselines'], default='main')
-    ap.add_argument('--families', nargs='+', choices=['qplib', 'diverse', 'mipo', 'smt'], default=['qplib', 'diverse', 'mipo', 'smt'])
+    ap.add_argument('--families', nargs='+', help='configured family names; defaults to all')
     ap.add_argument('--workers', type=int)
     ap.add_argument('--methods', nargs='+', help='run only these exact method ids')
     ap.add_argument('--output', type=Path)
@@ -74,7 +74,7 @@ def main():
         if args.family == 'all':
             if args.method:
                 ap.error('test all runs the complete matrix; omit the method')
-            args.families = ['qplib', 'diverse', 'mipo', 'smt']
+            args.families = None
             args.methods = None
         else:
             args.families = [args.family or 'qplib']
@@ -88,7 +88,11 @@ def main():
     if args.print_python:
         print(config['python'])
         return
-    jobs = make_jobs(config, args.profile, args.matrix, args.families)
+    families = args.families or list(config['families'])
+    unknown = set(families) - config['families'].keys()
+    if unknown:
+        ap.error('unknown families: ' + ', '.join(sorted(unknown)))
+    jobs = make_jobs(config, args.profile, args.matrix, families)
     if args.methods:
         missing = set(args.methods) - {j['method']['id'] for j in jobs}
         if missing:

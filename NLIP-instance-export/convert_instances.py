@@ -1,0 +1,279 @@
+"""Export formulas with the NLIP-AIJ encoder; optionally check AES reference assignments."""
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import csv
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import pickle
+import platform
+from queue import Queue
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+
+def attach(repo):
+    sys.path.insert(0, str(Path(repo) / '02_jobs'))
+    sys.path.insert(0, str(Path(repo) / '01_codes'))
+
+
+def load_recovery(path):
+    """Load this tool's trusted recovery file, including original SMT assertions."""
+    with Path(path).open('rb') as source:
+        recovery = pickle.load(source)
+    problem = recovery['original_problem']
+    if '_smt2_text' in problem:
+        import z3
+        problem['_smt_assertions'] = z3.parse_smt2_string(problem.pop('_smt2_text'))
+    return recovery
+
+
+def prepare(a):
+    attach(a.repo)
+    from internal.experiment import load_config, make_jobs
+    config = load_config(a.repo / '02_jobs/config.json')
+    config['benchmark_root'] = str(a.benchmark.resolve())
+    config['families']['diverse']['input_root'] = str(a.diverse.resolve())
+    config['families']['mipo']['input_root'] = str(a.mipo.resolve())
+    matrices = ['main'] if a.profile == 'aes-check' else (['main', 'decomposition'] if a.matrix == 'all' else [a.matrix])
+    families = ['aes'] if a.profile == 'aes-check' else (a.families or list(config['families']))
+    tasks = {}
+    for matrix in matrices:
+        for job in make_jobs(config, 'smoke' if a.profile == 'smoke' else 'formal', matrix, families):
+            method = job['method']
+            if 'encoding' not in method:
+                continue  # Direct baselines do not consume exported formulas.
+            variant = method['encoding'].lower()
+            if method.get('options', {}).get('use_decomposition'):
+                variant += '-d' if method['options'].get('decomp_shared', True) else '-d-unshared'
+            identifier = '/'.join([job['family'], variant, Path(job['input']).stem])
+            task = dict(id=identifier, family=job['family'], input=job['input'],
+                        task=job['task'], encoding=method['encoding'], options=method.get('options', {}),
+                        variant=variant, k=job.get('k'), matrix=matrix)
+            if identifier in tasks and tasks[identifier] != task:
+                raise ValueError('inconsistent shared encoding: ' + identifier)
+            tasks[identifier] = task
+    if not tasks or min(a.seconds, a.memory_gib, a.workers) <= 0:
+        raise ValueError('nonempty task list and positive budgets/workers required')
+    if a.job_memory_gib < a.workers * a.memory_gib + 1:
+        raise ValueError('job memory must cover all workers plus at least 1 GiB for the runner')
+    batch = a.output.resolve()
+    batch.mkdir(parents=True, exist_ok=False)
+    plan = dict(repo=str(a.repo.resolve()), python=sys.executable, profile=a.profile,
+                matrix='main' if a.profile == 'aes-check' else a.matrix, seconds=a.seconds, memory_gib=a.memory_gib,
+                workers=a.workers, partition=a.partition, job_memory_gib=a.job_memory_gib,
+                tasks=list(tasks.values()), created=datetime.now().isoformat(),
+                core_commit=(subprocess.check_output(['git', '-C', str(a.repo), 'rev-parse', 'HEAD'], text=True).strip()
+                             if (a.repo / '.git').exists() else None))
+    write_json(batch / 'plan.json', plan)
+    hours = int(((len(tasks) + a.workers - 1) // a.workers) * a.seconds // 3600) + 2
+    if a.partition == 'bigmem-amd' and hours > 240:
+        raise ValueError('batch exceeds the configured 240-hour bigmem-amd limit; increase workers or split the matrix')
+    command = ['sbatch', '--parsable', '--export=ALL', '--nodes=1', '--ntasks=1', '--hint=nomultithread',
+               '--exclusive', '--partition=' + a.partition, '--cpus-per-task=' + str(a.workers),
+               '--mem=' + str(a.job_memory_gib) + 'G', '--time=' + f'{hours // 24}-{hours % 24:02d}:00:00',
+               '--signal=B:TERM@60', '--output=' + str(batch / 'slurm-%j.log'),
+               str(HERE / 'jobslurm.sh'), str(batch)]
+    script = '\n'.join(['#!/usr/bin/env bash', 'set -euo pipefail',
+        'export EXPORT_ROOT=' + shlex.quote(str(HERE)),
+        'export EXPORT_PYTHON=' + shlex.quote(sys.executable),
+        'export ENV_COMMANDS=' + shlex.quote(a.env_commands),
+        'if [[ -n $ENV_COMMANDS ]]; then eval "$ENV_COMMANDS"; fi',
+        '[[ ! -f ' + shlex.quote(str(batch / 'job_id.txt')) + ' ]] || { echo "Batch already submitted" >&2; exit 1; }',
+        'job_id=$(' + shlex.join(command) + ')',
+        'printf "%s\\n" "$job_id" > ' + shlex.quote(str(batch / 'job_id.txt')),
+        'echo "Submitted $job_id"', ''])
+    (batch / 'submit.sh').write_text(script)
+    (HERE / 'submit_all.sh').write_text('#!/usr/bin/env bash\nexec bash ' + shlex.quote(str(batch / 'submit.sh')) + '\n')
+    print(json.dumps({'profile':a.profile, 'matrix':a.matrix, 'formulas':len(tasks),
+                     'by_family':dict(Counter(t['family'] for t in tasks.values())), 'batch':str(batch)}, indent=2))
+    print('Prepared only. Submit with: bash submit_all.sh')
+
+
+def worker(path):
+    job = json.loads(path.read_text())
+    attach(job['repo'])
+    import psutil
+    psutil.Process().cpu_affinity([job['cpu']])
+    from telemetry import enable, progress
+    from nlipsat import load_problem
+    from solver.config import EncodingConfig
+    from solver.solve import build_wcnf, _write_wcnf
+    enable()
+    progress('parse')
+    if job['task'] == 'decision':
+        from tools.smt2_parser import parse_smt2_file
+        problem = parse_smt2_file(job['input'], objective_mode='zero')
+    else:
+        problem = load_problem(job['input'], k=job.get('k'))
+    progress('encode')
+    cfg = EncodingConfig(**job['options'])
+    cfg.encoding_deadline = job['deadline']
+    cfg.workdir = str(path.parent)
+    formula, names, timings, pool = build_wcnf(problem, job['encoding'], cfg, collect_timings=True)
+    progress('write')
+    filename = 'formula.cnf' if job['task'] == 'decision' else 'formula.wcnf'
+    temporary = path.parent / (filename + '.tmp')
+    if job['task'] == 'decision':
+        if formula.soft:
+            raise ValueError('decision encoding has soft clauses')
+        # Use the same writer as the original CaDiCaL interface, including
+        # variable-count headers and empty-clause formatting.
+        from pysat.formula import CNF
+        CNF(from_clauses=formula.hard).to_file(str(temporary))
+    else:
+        _write_wcnf(formula, str(temporary))
+    # Save only recovery data, without a second copy of the CNF clauses.
+    original = dict(problem)
+    processed = dict(formula._processed_problem)
+    if '_smt_assertions' in original:
+        import z3
+        source = z3.Solver()
+        source.add(original.pop('_smt_assertions'))
+        original['_smt2_text'] = source.to_smt2()
+        processed.pop('_smt_assertions', None)
+    recovery = dict(original_problem=original, processed_problem=processed,
+                    preprocess_meta=formula._preprocess_meta, name2idx=names,
+                    literal_ids=dict(pool.obj2id), encoding=job['encoding'],
+                    total_soft_weight=sum(formula.wght), weight_gcd=formula._weight_gcd,
+                    neg_soft_total=getattr(formula, '_neg_soft_total', 0))
+    with (path.parent / 'recovery.pkl.tmp').open('wb') as out:
+        pickle.dump(recovery, out, protocol=pickle.HIGHEST_PROTOCOL)
+    temporary.replace(path.parent / filename)
+    (path.parent / 'recovery.pkl.tmp').replace(path.parent / 'recovery.pkl')
+    result = dict(status='ENCODED', formula=filename, recovery='recovery.pkl',
+                  variables=formula.nv, hard=len(formula.hard), soft=len(formula.soft),
+                  bytes=(path.parent / filename).stat().st_size,
+                  encoding_stats=formula._encoding_stats, timings=timings)
+    print('AIJ_RESULT ' + json.dumps(result), flush=True)
+
+
+def summarize(batch):
+    plan = json.loads((batch / 'plan.json').read_text())
+    fields = ['id','family','variant','input','status','encode_wall_seconds','budget_seconds',
+              'peak_tree_rss_bytes','host','cpu','formula','recovery','variables','hard','soft','bytes','error']
+    statuses = Counter()
+    with (batch / 'encoding_results.csv').open('w', newline='', encoding='utf-8') as out:
+        writer = csv.DictWriter(out, fieldnames=fields, extrasaction='ignore')
+        writer.writeheader()
+        for task in plan['tasks']:
+            path = batch / task['id'] / 'result.json'
+            result = json.loads(path.read_text()) if path.exists() else {'status':'NOT_RUN'}
+            writer.writerow(dict(task, **result))
+            statuses[result['status']] += 1
+    summary = dict(profile=plan['profile'], planned=len(plan['tasks']), statuses=dict(statuses))
+    write_json(batch / 'summary.json', summary)
+    print(json.dumps(summary, indent=2), flush=True)
+    return summary
+
+
+def run(batch):
+    plan = json.loads((batch / 'plan.json').read_text())
+    attach(plan['repo'])
+    from internal.supervisor import supervise
+    from internal.runner import available_cpus
+    cpus = available_cpus()
+    cpu_model = sorted({line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines()
+                        if line.startswith('model name')})
+    if plan['workers'] > len(cpus):
+        raise ValueError('worker count exceeds allocated physical cores')
+    if any((batch / task['id'] / 'result.json').exists() for task in plan['tasks']):
+        raise ValueError('this batch already has results; prepare a new batch for another run')
+    for variable in ['OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','NUMEXPR_NUM_THREADS']:
+        os.environ[variable] = '1'
+    slots = Queue()
+    for cpu in cpus[:plan['workers']]:
+        slots.put(cpu)
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    limits = dict(solve_seconds=plan['seconds'], verify_seconds=0,
+                  outer_seconds=plan['seconds'], memory_gib=plan['memory_gib'], poll_seconds=.05)
+
+    def one(task):
+        if stop.is_set():
+            return
+        cpu = slots.get()
+        try:
+            folder = batch / task['id']
+            folder.mkdir(parents=True, exist_ok=True)
+            job = dict(task, repo=plan['repo'], cpu=cpu, deadline=time.time()+plan['seconds'])
+            write_json(folder / 'job.json', job)
+            result = supervise([plan['python'], '-u', str(HERE / 'convert_instances.py'),
+                                'worker', str(folder / 'job.json')], folder, limits, stop)
+            if result['status'] == 'OUTER_TIMEOUT':
+                result['status'] = 'TIMEOUT'
+            result['encode_wall_seconds'] = result['wall_seconds']
+            result['budget_seconds'] = plan['seconds']
+            result.update(host=platform.node(), cpu=cpu, cpu_model=cpu_model, python_version=sys.version)
+            if result['status'] != 'ENCODED':
+                for name in ['formula.cnf','formula.wcnf','recovery.pkl','formula.cnf.tmp','formula.wcnf.tmp','recovery.pkl.tmp']:
+                    (folder / name).unlink(missing_ok=True)
+                result.update(formula=None, recovery=None)
+            else:
+                result['formula'] = str(Path(task['id']) / result['formula'])
+                result['recovery'] = str(Path(task['id']) / result['recovery'])
+            write_json(folder / 'result.json', result)
+            print(task['id'], result['status'], round(result['encode_wall_seconds'], 4), flush=True)
+        finally:
+            slots.put(cpu)
+    with ThreadPoolExecutor(max_workers=plan['workers']) as pool:
+        for _ in pool.map(one, plan['tasks']):
+            pass
+    summary = summarize(batch)
+    if plan['profile'] == 'aes-check':
+        from check_aes import check_batch
+        check_batch(batch)
+    if plan['profile'] == 'smoke' and summary['statuses'] != {'ENCODED':len(plan['tasks'])}:
+        raise SystemExit('Small conversion check failed; inspect summary.json and instance logs')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='action', required=True)
+    p = sub.add_parser('prepare')
+    for key in ['repo','benchmark','diverse','mipo','output']:
+        p.add_argument('--'+key, type=Path, required=True)
+    p.add_argument('--profile', choices=['smoke','formal','aes-check'], default='smoke')
+    p.add_argument('--families', nargs='+', help='only these configured families; default all')
+    p.add_argument('--matrix', choices=['main','decomposition','all'], default='all')
+    p.add_argument('--seconds', type=float, default=3600)
+    p.add_argument('--memory-gib', type=float, default=16)
+    p.add_argument('--workers', type=int, default=60)
+    p.add_argument('--job-memory-gib', type=int, default=970)
+    p.add_argument('--partition', default='bigmem-amd')
+    p.add_argument('--env-commands', default='')
+    for name in ['run','summarize','worker']:
+        sub.add_parser(name).add_argument('path', type=Path)
+    a = parser.parse_args()
+    if a.action == 'prepare':
+        prepare(a)
+    elif a.action == 'run':
+        run(a.path.resolve())
+    elif a.action == 'summarize':
+        summarize(a.path.resolve())
+    else:
+        try:
+            worker(a.path.resolve())
+        except Exception as exc:
+            traceback.print_exc()
+            status = 'TIMEOUT' if isinstance(exc, TimeoutError) else 'ERROR'
+            print('AIJ_RESULT ' + json.dumps({'status':status, 'error':str(exc)}), flush=True)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,2 +1,2 @@
-# Plotting dependency for the Python 3.12 experiment environment.
+# Plotting dependency for the experiment environment.
 matplotlib==3.9.4

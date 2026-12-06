@@ -71,15 +71,20 @@ def main():
                 result = solve(problem, max(.001, job['solve_seconds'] - (time.monotonic()-started)), begin_verify)
         except Unsupported as exc:
             result = {'status': 'UNSUPPORTED', 'verified': False, 'error': str(exc)}
-    elif method['solver'] == 'SCIP-NATIVE':
+    elif method['solver'] in ('SCIP-NATIVE', 'SCIP-MILP'):
         if job['task'] == 'decision':
             problem = load_decision(job['input'])
         else:
             problem = load_problem(job['input'], k=job.get('k'))
         from baselines.scip_baseline import solve
         remaining = max(.001, job['solve_seconds'] - (time.monotonic() - started))
-        result = solve(problem, 'native',
-                       remaining, job['task'], begin_verify)
+        route = 'milp' if method['solver'] == 'SCIP-MILP' else 'native'
+        try:
+            result = solve(problem, route, remaining, job['task'], begin_verify)
+        except ValueError as exc:
+            if not str(exc).startswith('UNSUPPORTED_NUMERIC_RANGE:'):
+                raise
+            result = {'status': 'UNSUPPORTED', 'verified': False, 'error': str(exc)}
     elif method['solver'] in ('CP-SAT', 'GUROBI'):
         from baselines.integer_baselines import solve
         problem = load_problem(job['input'], k=job.get('k'))

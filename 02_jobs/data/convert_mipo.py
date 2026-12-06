@@ -35,7 +35,7 @@ def main():
         model=convert(path); name=path.stem+'.json'
         if name in models: raise ValueError('duplicate instance filename')
         models[name]=model
-    if len(expected)!=870 or set(models)!=set(expected):
+    if not expected or not set(expected) <= set(models):
         raise ValueError('integer TXT inputs do not match the fixed MIPO manifest')
     a.output.mkdir(parents=True,exist_ok=True)
     for name in expected:
@@ -44,7 +44,7 @@ def main():
             raise ValueError('existing input differs from published TXT: '+str(target))
     for name in expected:
         (a.output/name).write_text(json.dumps(models[name],separators=(',',':'))+'\n',encoding='utf-8')
-    print(f'Converted {len(models)} MIPO TXT models without rounding; fixed manifest unchanged.')
+    print(f'Converted {len(expected)} selected MIPO TXT models without rounding; fixed manifest unchanged.')
 
 
 if __name__=='__main__': main()

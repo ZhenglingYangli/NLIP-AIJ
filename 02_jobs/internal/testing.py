@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 
-from internal.experiment import ROOT, default_config, load_config, make_jobs
+from internal.experiment import ROOT, PILOT_INPUTS, default_config, load_config, make_jobs
 
 
 def check_results(output, jobs):
@@ -89,7 +89,7 @@ def pilot(argv):
             raise ValueError('pilot time and memory must be positive')
         config['profiles']['pilot'] = dict(solve_seconds=a.seconds, verify_seconds=10,
             outer_seconds=a.seconds + 20, memory_gib=a.memory_gib, poll_seconds=.05)
-        jobs = make_jobs(config, 'pilot', 'main', list(config['families']))
+        jobs = make_jobs(config, 'pilot', 'main', list(PILOT_INPUTS))
         jobs += make_jobs(config, 'pilot', 'decomposition', ['mipo', 'smt'])
         run_jobs(config, jobs, profile='pilot', matrix='main+decomposition', workers=a.workers, output=output)
         return 0
