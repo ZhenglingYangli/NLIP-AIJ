@@ -1,6 +1,6 @@
 # MatriCS 独立转换与交接
 
-代码从 GitHub 更新，数据单独上传。当前正式清单为879个输入。这里只准备编码环境、检查完整公式并导出WCNF/CNF，不需要安装外部MaxSAT求解器或商业基线。
+代码从 GitHub 更新，数据单独上传。当前正式清单为879个输入。第1–6步准备编码环境、检查完整公式并导出WCNF/CNF，不需要安装外部MaxSAT求解器或商业基线。第7步将已导出的公式交给外层测试脚本，通过单实例入口调用已安装的求解器。
 
 ## 1. 本地上传新增数据
 
@@ -152,4 +152,52 @@ bash submit_all.sh
 
 下一阶段的求解预算必须为 `max(0, 3600 - encode_wall_seconds)`，总时间为转换时间加求解墙钟时间。验解另计120秒。相同公式交给不同求解器时，每条结果都计完整的转换时间。
 
-当前工具已实现导出和计时，尚未实现读取这些导出批次的自动扣时求解入口。不要只把WCNF交给后端并重新给它3600秒。完整端到端实验入口及求解器部署见 [NLIP_GUIDE.md](NLIP_GUIDE.md)，其外部求解器待办不阻塞本次转换。
+已提供下节的单实例求解入口，直接使用既有公式和转换时间。完整端到端实验入口及求解器部署见 [NLIP_GUIDE.md](NLIP_GUIDE.md)。
+
+
+## 7. 交给外层测试脚本的单实例入口
+
+将外层脚本原来直接运行WMaxCDCL的命令替换为下面这一行，`$1` 是已导出WCNF的路径。同目录下的 `result.json`、`job.json`、`recovery.pkl` 必须一并保留，不能只复制WCNF。
+
+```bash
+bash /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export/run_wmaxcdcl.sh "$1"
+```
+
+入口默认使用以下路径。只有现场位置不同时才设置 `AIJ_PYTHON` 或 `NLIP_WMAXCDCL` 环境变量。
+
+```text
+Python   /users/scherif/ComputeSpace/solvers/nlip-python311/bin/python
+WMaxCDCL /scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static
+参数      -verb=0
+```
+
+这里使用独立 `wmaxcdcl_static`，不是 `run_EXACT-W_wmaxcdclS6` 竞赛启动脚本。独立求解入口不自动加载 `02_jobs/submit_shell.sh` 的后端配置。
+
+程序自动读取转换时间，扣除后再启动求解器；转换失败或预算耗尽时不启动求解。求解成功后检查导出公式与原问题，随后打印兼容格式。例如转换120秒、求解800秒、验解0.2秒时输出如下。
+
+```text
+s OPTIMUM FOUND
+c Status : OPTIMAL
+c Encoding time : 120.000000s
+c Solving time : 800.000000s
+c Verification time : 0.200000s
+c Total time : 920s
+```
+
+`c Total time` 已包含转换时间，外层汇总不要再加一次。该行取整数部分以兼容现有解析；论文统计使用结果JSON中的精确 `total_wall_seconds`。最大化等目标的原始数值在 `objective_exact` 中，不能把WCNF的 `o` 代价直接当成原目标。
+
+结果默认保存在该公式同目录的 `solve-WMAXCDCL/` 中，包含实际命令、原求解器输出、状态、精确时间及原问题验解结果。已有结果不会覆盖。需要新重复时，直接调用Python入口并用 `--output` 指定新目录。
+
+其他后端使用同一个Python入口。下面是CaDiCaL示例；四个MaxSAT后端分别使用 `MAXHS`、`WMAXCDCL`、`UWRMAXSAT`、`EVALMAXRES` 标签，并在 `--command` 后传入已确认的可执行文件与完整参数，程序最后追加公式路径。
+
+```bash
+/users/scherif/ComputeSpace/solvers/nlip-python311/bin/python \
+  /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export/solve_instance.py \
+  /实际批次/任务目录/formula.cnf \
+  --solver CADICAL \
+  --command /scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical
+```
+
+外层测试程序继续负责并发、绑核和最终强制终止。建议外层硬上限为4000秒，内部仍限制转换加求解3600秒，原问题验解另给120秒。外层应以 `c Status` 或结果JSON判断TIMEOUT/OOM/INVALID等状态，不能只看进程退出。
+
+收到SIGTERM或SIGINT时，入口停止求解器进程树并保存 `INTERRUPTED`；如果外层直接SIGKILL整个入口，最后的打印和结果文件无法保证写出，强杀记录必须由外层保留。不要把缺少 `c Total time` 当作运行时间为零。每个已转换实例的独立预算不包括排队与两阶段之间的等待。
