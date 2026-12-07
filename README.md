@@ -1,6 +1,6 @@
 # NLIP-AIJ experiments
 
-NLIPSat Toolkit core with AIJ statistics and Wallace-tree multiplication. The main experiment has 197 configurations and 14,337 runs over 879 inputs. The separate sharing ablation has 2 configurations and 411 runs.
+NLIPSat Toolkit core with AIJ statistics and Wallace-tree multiplication. The main experiment has 213 configurations and 14,105 runs over 879 inputs. The separate sharing ablation has 2 configurations and 309 runs.
 
 For formula export on MatriCS, follow [MATRICS_EXPORT.md](MATRICS_EXPORT.md). For the full solver matrix and deployment instructions, use [NLIP_GUIDE.md](NLIP_GUIDE.md). Benchmark scope and source references are in [00_benchmark/README.md](00_benchmark/README.md).
 
@@ -52,7 +52,7 @@ Raw logs, generated configuration, submission plans, local environments and raw 
 
 ## Deployment status
 
-MatriCS defaults use the supplied standalone WMaxCDCL and CaDiCaL paths. UWrMaxSAT, MaxHS, EvalMaxRes/nuwls and the commercial baseline licenses still need on-site confirmation. Competition wrapper scripts are not substitutes for these fixed standalone modes. External arguments and seed policies are centralized in `02_jobs/config.json`; the site generator and exported-formula solver consume the same settings. WMaxCDCL explicitly uses its source default `-rnd-seed=91648253`. This release does not claim that every backend exposes a seed override or is deterministic across repeated executions.
+MatriCS defaults use the supplied standalone WMaxCDCL and CaDiCaL paths. MatriCS reuses the existing UWrMaxSAT 2.0.0 and EvalMaxRes/nuwls binaries. The required SCIP-based MaxHS build and direct-baseline environment remain to be prepared. Competition wrapper scripts are not substitutes for these fixed standalone modes. External arguments and seed policies are centralized in `02_jobs/config.json`; the site generator and exported-formula solver consume the same settings. WMaxCDCL explicitly uses its source default `-rnd-seed=91648253`. This release does not claim that every backend exposes a seed override or is deterministic across repeated executions.
 
 ## Integer linear programming baseline
 
@@ -73,4 +73,4 @@ are separate. No formal campaign results are implied by this configuration.
 
 MatriCS data defaults to `/scratch/scherif/NLIP/benchmarks`, with MIPO and DiverseSAT in their corresponding subdirectories. The formal default is one bigmem-amd node with 60 concurrent instances and `NLIP_CONCURRENT_JOBS=1`.
 
-Hadamard, Vision and 3D packing follow the existing default optimization matrix: OH/UNA/BIN with four MaxSAT backends and five direct baselines, giving 17 runs per input. BIN+D remains in the MIPO and SMT formal matrix; the packing BIN+D correctness checks do not add a formal method. The separate ablation remains 411 runs; the combined total is 14,748 runs. Standalone export produces 3,048 main formulas plus 411 ablation formulas, for 3,459 conversions.
+BIN+D covers 353 inputs: MIPO 159, SMT 150, MINLPLib 4, KeeLoq 4, AES 6 and packing 30. The separate multiplication-cache ablation covers MIPO 159 and SMT 150. There are 14,105 main runs plus 309 ablation runs, and 2,990 main formulas plus 309 ablation formulas (3,299 conversions).

@@ -6,8 +6,8 @@
   "solver_paths": {
     "MAXHS": "/users/scherif/ComputeSpace/solvers/bin/maxhs",
     "WMAXCDCL": "/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static",
-    "UWRMAXSAT": "/users/scherif/ComputeSpace/solvers/bin/uwrmaxsat",
-    "EVALMAXRES": "/users/scherif/ComputeSpace/solvers/bin/EvalMaxSAT",
+    "UWRMAXSAT": "/users/scherif/ComputeSpace/solvers/UWrMaxSAT_MSE26/bin/uwrmaxsat",
+    "EVALMAXRES": "/users/scherif/ComputeSpace/solvers/EvalMaxRes_MSE26/bin/EvalMaxSAT",
     "CADICAL": "/scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical"
   },
   "profiles": {
@@ -58,7 +58,8 @@
       "smoke_file": "bounded.smt2",
       "smoke_expected": {
         "status": "SAT"
-      }
+      },
+      "decomposition": true
     },
     "mipo": {
       "task": "optimization",
@@ -69,7 +70,9 @@
       "smoke_expected": {
         "status": "OPTIMAL",
         "objective_exact": "-1/2"
-      }
+      },
+      "decomposition": true,
+      "decomposition_manifest": "mipo_bin_d_list.txt"
     },
     "minlplib": {
       "task": "optimization",
@@ -83,7 +86,9 @@
       },
       "encoding_options": {
         "preprocess_scale_limit": 1000000000000000000000000000000
-      }
+      },
+      "decomposition": true,
+      "decomposition_manifest": "minlplib_bin_d_list.txt"
     },
     "ckp_dks": {
       "task": "optimization",
@@ -116,7 +121,8 @@
       "smoke_expected": {
         "status": "OPTIMAL",
         "objective_exact": "-1/2"
-      }
+      },
+      "decomposition": true
     },
     "aes": {
       "task": "optimization",
@@ -127,7 +133,8 @@
       "smoke_expected": {
         "status": "OPTIMAL",
         "objective_exact": "-1/2"
-      }
+      },
+      "decomposition": true
     },
     "hadamard": {
       "task": "optimization",
@@ -160,7 +167,8 @@
       "smoke_expected": {
         "status": "OPTIMAL",
         "objective_exact": "-1/2"
-      }
+      },
+      "decomposition": true
     }
   },
   "solver_metadata": {
@@ -175,8 +183,8 @@
       "seed_policy": "explicit rnd-seed=91648253, matching the source default"
     },
     "UWRMAXSAT": {
-      "release": "UWrMaxSat v2.0.6",
-      "mode": "MaxPre; SCIP 10.1.0 sequential; no-par",
+      "release": "UWrMaxSat 2.0.0 (MatriCS existing MSE2026 binary)",
+      "mode": "MaxPre; embedded SCIP; sequential via -no-par; embedded SCIP version not separately confirmed",
       "seed_policy": "fixed-build component defaults; no RNG override"
     },
     "EVALMAXRES": {
@@ -244,7 +252,7 @@
       "--noSaveCores",
       "--noSimplify",
       "--path_anytime_solver",
-      "/users/scherif/ComputeSpace/solvers/bin/nuwls"
+      "/users/scherif/ComputeSpace/solvers/EvalMaxRes_MSE26/bin/nuwls"
     ],
     "CADICAL": []
   },

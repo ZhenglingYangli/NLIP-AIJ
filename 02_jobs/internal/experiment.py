@@ -22,7 +22,7 @@ def default_config():
     return site_config if site_config.exists() else ROOT / 'config.json'
 
 
-def methods(task, matrix, family=None):
+def methods(task, matrix, family=None, decomposition=False):
     if task == 'decision':
         baselines = [{'id': 'z3', 'solver': 'Z3'}, {'id': 'cvc5', 'solver': 'CVC5'}]
         backends = ['CADICAL']
@@ -33,14 +33,14 @@ def methods(task, matrix, family=None):
     if matrix == 'baselines':
         return baselines
     if matrix == 'decomposition':
-        if family not in ('mipo', 'smt'):
+        if family not in ('mipo', 'smt') or not decomposition:
             return []
         backend = 'CADICAL' if task == 'decision' else 'WMAXCDCL'
         return [{'id': 'bin-d-unshared-' + backend.lower(), 'encoding': 'BIN', 'solver': backend,
                  'options': dict(MAINLINE_OPTIONS, decomp_shared=False)}]
     variants = [{'id': f'{enc.lower()}-{solver.lower()}', 'encoding': enc, 'solver': solver, 'options': {}}
                 for enc in ['OH', 'UNA', 'BIN'] for solver in backends]
-    if family in ('mipo', 'smt'):
+    if decomposition:
         variants += [{'id': 'bin-d-' + s.lower(), 'encoding': 'BIN', 'solver': s,
                       'options': dict(MAINLINE_OPTIONS)}
                      for s in backends]
@@ -49,7 +49,7 @@ def methods(task, matrix, family=None):
 
 def family_methods(config, family, matrix):
     desc = config['families'][family]
-    selected = methods(desc['task'], matrix, family)
+    selected = methods(desc['task'], matrix, family, desc.get('decomposition', False))
     return [dict(m, options={**desc.get('encoding_options', {}), **m.get('options', {})})
             if 'encoding' in m else m for m in selected]
 
@@ -76,6 +76,16 @@ def manifest_names(config, family):
     path = Path(config['manifest_root']) / config['families'][family]['manifest']
     names = [line.strip() for line in path.read_text().splitlines()]
     return [name for name in names if name and not name.startswith('#')]
+
+
+def decomposition_names(config, family):
+    manifest = config['families'][family].get('decomposition_manifest')
+    if not manifest:
+        return None
+    names = set((Path(config['manifest_root']) / manifest).read_text().splitlines())
+    if not names <= set(manifest_names(config, family)):
+        raise ValueError('decomposition subset is outside the main manifest: ' + family)
+    return names
 
 
 def job_ids(family, method_id, count):
@@ -105,10 +115,13 @@ def make_jobs(config, profile, matrix, families):
                 if len(matches) != 1:
                     raise ValueError(f'{family}/{name}: expected one input, found {len(matches)}; search directory: {directory}')
                 files.append(matches[0])
+        subset = decomposition_names(config, family)
         selected_methods = family_methods(config, family, matrix)
         identifiers = {method['id']: job_ids(family, method['id'], len(files)) for method in selected_methods}
         for index, path in enumerate(files):
             for method in selected_methods:
+                if profile != 'smoke' and method.get('options', {}).get('use_decomposition') and subset is not None and path.name not in subset:
+                    continue
                 job = {'id': identifiers[method['id']][index], 'family': family,
                        'task': desc['task'], 'input': str(path.resolve()), 'method': method,
                        'code_root': config['code_root'], 'solver_paths': config['solver_paths'],
@@ -126,10 +139,16 @@ def make_jobs(config, profile, matrix, families):
 def configuration_tasks(config, profile, matrix):
     tasks = []
     for family, desc in config['families'].items():
-        count = 1 if profile == 'smoke' else len(manifest_names(config, family))
+        names = manifest_names(config, family)
+        subset = decomposition_names(config, family)
+        count = 1 if profile == 'smoke' else len(names)
         for method in family_methods(config, family, matrix):
-            tasks.append({'key': family + '-' + method['id'], 'family': family, 'method': method,
-                          'job_ids': job_ids(family, method['id'], count)})
+            ids = job_ids(family, method['id'], count)
+            if profile != 'smoke' and method.get('options', {}).get('use_decomposition') and subset is not None:
+                ids = [identifier for identifier, name in zip(ids, names) if name in subset]
+            if ids:
+                tasks.append({'key': family + '-' + method['id'], 'family': family, 'method': method,
+                              'job_ids': ids})
     ids = [job_id for task in tasks for job_id in task['job_ids']]
     if len(ids) != len(set(ids)):
         raise ValueError('overlapping configuration tasks')

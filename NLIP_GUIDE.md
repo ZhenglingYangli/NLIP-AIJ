@@ -6,29 +6,29 @@
 
 ### 1. 实验范围
 
-正式清单已接入十二类数据，共 **879 个输入，729 个优化、150 个判定**。求解核心仍采用 Toolkit 和 AIJ 已有 Wallace-tree 乘法实现。主批为 **197 个配置、14,337 次运行**。
+正式清单已接入十二类数据，共 **879 个输入，729 个优化、150 个判定**。求解核心仍采用 Toolkit 和 AIJ 已有 Wallace-tree 乘法实现。主批为 **213 个配置、14,105 次运行**。
 
 | 数据族 | 输入数 | 编码与后端 | 基线 | 配置数 | 运行数 |
 |---|---:|---|---|---:|---:|
 | QPLIB | 137 | OH／UNA／BIN × 四个MaxSAT后端 | 五个优化基线 | 17 | 2,329 |
-| DiverseSAT | 108 | 同上 | 同上 | 17 | 1,836 |
-| MIPO | 261 | OH／UNA／BIN／BIN+D × 四个MaxSAT后端 | 同上 | 21 | 5,481 |
+| DiverseSAT | 108 | OH／UNA／BIN × 四个MaxSAT后端 | 五个优化基线 | 17 | 1,836 |
+| MIPO | 261 | OH／UNA／BIN 全部；BIN+D 仅159个非二元输入 | 同上 | 21 | 5,073 |
 | 有界SMT | 150 | OH／UNA／BIN／BIN+D × CaDiCaL | Z3、cvc5 | 6 | 900 |
-| MINLPLib | 36 | OH／UNA／BIN × 四个MaxSAT后端 | 五个优化基线 | 17 | 612 |
-| CKP–DKS | 32 | 同上 | 同上 | 17 | 544 |
-| Classical CKP | 100 | 同上 | 同上 | 17 | 1,700 |
-| KeeLoq | 4 | 同上 | 同上 | 17 | 68 |
-| AES | 6 | 同上 | 同上 | 17 | 102 |
-| Hadamard | 6 | 同上 | 同上 | 17 | 102 |
-| Vision | 9 | 同上 | 同上 | 17 | 153 |
-| 三维开放尺寸装箱 | 30 | 同上 | 同上 | 17 | 510 |
-| **合计** | **879** | | | **197** | **14,337** |
+| MINLPLib | 36 | OH／UNA／BIN 全部；BIN+D 仅4个指定输入 | 五个优化基线 | 21 | 628 |
+| CKP–DKS | 32 | OH／UNA／BIN × 四个MaxSAT后端 | 五个优化基线 | 17 | 544 |
+| Classical CKP | 100 | OH／UNA／BIN × 四个MaxSAT后端 | 五个优化基线 | 17 | 1,700 |
+| KeeLoq | 4 | OH／UNA／BIN／BIN+D × 四个MaxSAT后端 | 五个优化基线 | 21 | 84 |
+| AES | 6 | OH／UNA／BIN／BIN+D × 四个MaxSAT后端 | 五个优化基线 | 21 | 126 |
+| Hadamard | 6 | OH／UNA／BIN × 四个MaxSAT后端 | 五个优化基线 | 17 | 102 |
+| Vision | 9 | OH／UNA／BIN × 四个MaxSAT后端 | 五个优化基线 | 17 | 153 |
+| 三维开放尺寸装箱 | 30 | OH／UNA／BIN／BIN+D × 四个MaxSAT后端 | 五个优化基线 | 21 | 630 |
+| **合计** | **879** | | | **213** | **14,105** |
 
-四个MaxSAT后端为MaxHS、WMaxCDCL、UWrMaxSAT、EvalMaxRes。五个优化基线为SCIP-native、SCIP-MILP、Z3、CP-SAT、Gurobi。共享消融仍为MIPO／WMaxCDCL和SMT／CaDiCaL两配置，共411次；主批与消融合计14,748次。
+四个MaxSAT后端为MaxHS、WMaxCDCL、UWrMaxSAT、EvalMaxRes。五个优化基线为SCIP-native、SCIP-MILP、Z3、CP-SAT、Gurobi。共享消融仍为MIPO／WMaxCDCL和SMT／CaDiCaL两配置，共309次；主批与消融合计14,414次。
 
 MIPO原始870个文件保留，清单只取261个。新家族均读取外部JSON，目录名为 `minlplib`、`ckp_dks`、`ckp_classical`、`keeloq`、`aes`、`hadamard`、`vision`、`packing3d`，放在 `NLIP_BENCHMARK_ROOT` 下。MINLPLib的精确缩放上限由 `config.json` 的家族设置传入运行器及独立导出器，操作者不必另改核心代码。
 
-当前矩阵的 BIN+D 与共享消融仍只在 MIPO 和 SMT 运行。结构核对确认另有44个适合增加BIN+D对照的输入，名单与依据见 [数据说明](00_benchmark/README.md)。这些候选尚未自动加入当前矩阵，当前任务总数保持不变。配置随源码发布。独立转换及AES检查见 [MatriCS转换步骤](MATRICS_EXPORT.md)。AES完整编码仍待在MatriCS执行，发布源码不表示该检查已经完成。普通pilot仍用四个固定真实输入检查63个代表性配置，不将大型AES最优化作为60秒环境检查的通过条件。完整新矩阵尚未产生正式性能结果。
+BIN+D 覆盖353个输入，分别为 MIPO159、SMT150、MINLPLib4、KeeLoq4、AES6、装箱30。MIPO 和 MINLPLib 的子集分别见 mipo_bin_d_list.txt、minlplib_bin_d_list.txt。乘法节点共享消融保留 MIPO159／WMaxCDCL、SMT150／CaDiCaL，共309次。算法与辅助变量定义方式保持不变。配置随源码发布。独立转换及AES检查见 [MatriCS转换步骤](MATRICS_EXPORT.md)。AES完整编码仍待在MatriCS执行，发布源码不表示该检查已经完成。普通pilot仍用四个固定真实输入检查63个代表性配置，不将大型AES最优化作为60秒环境检查的通过条件。完整新矩阵尚未产生正式性能结果。
 
 ### 2. 输入与计时
 
@@ -46,7 +46,7 @@ MIPO 使用作者原始 TXT 转换得到的 JSON，已有完整 JSON 直接复�
 |---|---|---|---|
 | MaxHS | ASchidler/MaxHS `b1e21b67cfe8ac2fd6b2dfb4b2b6b74eb3585740`，SCIP 10.1.0 构建 | `NLIP_MAXHS` | `-printSoln -printSoln-old-format -optimizer=scip -optimizer-threads=1 -no-lp-harden-reduced` |
 | WMaxCDCL | MSE2026 独立 `wmaxcdcl_static` | `NLIP_WMAXCDCL` | `-verb=0 -rnd-seed=91648253` |
-| UWrMaxSAT | 2.0.6，MaxPre 与顺序 SCIP 阶段 | `NLIP_UWRMAXSAT` | `-no-bin -no-sat -no-par -maxpre-time=60 -scip-cpu=900 -scip-cpu-add=400 -m -bm` |
+| UWrMaxSAT | 2.0.0，复用 MatriCS 现有程序，MaxPre 与顺序 SCIP 阶段 | `NLIP_UWRMAXSAT` | `-no-bin -no-sat -no-par -maxpre-time=60 -scip-cpu=900 -scip-cpu-add=400 -m -bm` |
 | EvalMaxRes | MSE2026，程序名 `EvalMaxSAT` | `NLIP_EVALMAXRES`、`NLIP_EVALMAXRES_HELPER` | `--noSaveCores --noSimplify --path_anytime_solver` 后接同包 `nuwls` 路径 |
 | CaDiCaL | 3.1.0，独立 SAT | `NLIP_CADICAL` | 无附加参数 |
 | SCIP-native | SCIP 10.1.0 / PySCIPOpt 6.3.0 | `AIJ_PYTHON`、`SCIP_ROOT` | 单线程，randomseedshift=0，feastol=1e-9，相对及绝对 gap=0 |
@@ -82,9 +82,9 @@ SCIP-MILP 复用已经安装的 SCIP 和 PySCIPOpt，无需另下载一个程序
 |---|---|---|
 | WMaxCDCL | `/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static` | 学长提供的独立程序路径；两阶段与端到端入口均采用此模式 |
 | CaDiCaL | `/scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical` | 学长提供的路径，现场确认权限和版本 |
-| UWrMaxSAT | `/users/scherif/ComputeSpace/solvers/bin/uwrmaxsat` | 默认部署位置，实际独立程序位置待确认 |
+| UWrMaxSAT | `/users/scherif/ComputeSpace/solvers/UWrMaxSAT_MSE26/bin/uwrmaxsat` | 现场已确认可执行，版本2.0.0 |
 | MaxHS | `/users/scherif/ComputeSpace/solvers/bin/maxhs` | 默认部署位置，实际安装及SCIP构建待确认 |
-| EvalMaxRes / nuwls | `/users/scherif/ComputeSpace/solvers/bin/EvalMaxSAT`、同目录`nuwls` | 默认部署位置，实际安装待确认 |
+| EvalMaxRes / nuwls | `/users/scherif/ComputeSpace/solvers/EvalMaxRes_MSE26/bin/EvalMaxSAT`、同目录`nuwls` | 现场已确认程序及同目录nuwls可执行 |
 
 正式模式使用上述独立程序。`run_EXACT-W_wmaxcdclS6` 和 UWrMaxSAT 的 `run_EXACT-W` 竞赛脚本不作为本配置的默认入口；不能将其路径代入后继续标记为同一求解模式。符合版本要求的已有独立程序直接复用，仅修改配置区路径。Ubuntu已验证配置参数和小例，MatriCS部署状态由操作者确认。
 
@@ -197,7 +197,7 @@ find /users/scherif/ComputeSpace/solvers -maxdepth 5 \
      -o -name EvalMaxSAT -o -name nuwls -o -name cadical \) -print
 ```
 
-对照第 2 部分逐个确定是否复用。目录名或“能启动”不足以确认版本。CaDiCaL 可用其 `--version` 输出核对 3.1.0。其他程序结合原安装记录、发行包和源码版本确认。MaxHS 要求指定提交及 SCIP 构建，WMaxCDCL 要求 MSE2026 的独立 `wmaxcdcl_static`，UWrMaxSAT 要求 2.0.6 及本轮依赖，EvalMaxRes 与 nuwls 要来自同一 MSE2026 发行包。历史 `wmaxcdcl_24` 不能代替 2026 版。
+对照第 2 部分逐个确定是否复用。目录名或“能启动”不足以确认版本。CaDiCaL 可用其 `--version` 输出核对 3.1.0。其他程序结合原安装记录、发行包和源码版本确认。MaxHS 要求指定提交及 SCIP 构建，WMaxCDCL 要求 MSE2026 的独立 `wmaxcdcl_static`，UWrMaxSAT 按本次决定复用现场报告为2.0.0的现有程序，EvalMaxRes 与 nuwls 要来自同一 MSE2026 发行包。历史 `wmaxcdcl_24` 不能代替 2026 版。
 
 **已有版本符合要求**，把其真实路径填入 `02_jobs/submit_shell.sh`，重新 `source 02_jobs/submit_shell.sh`，跳过该软件的下载、解包和编译。**版本不符或来源无法确认**，保留旧安装，在下述目录补装固定版本。先完成路径选择，再执行下载段。若默认目标文件已经存在但版本不符，保留它，将对应变量改为共享目录内带版本号的文件或软件目录，例如 `$NLIP_SOFTWARE/bin/cadical-3.1.0`。后面的安装命令使用这些变量作为目标，不覆盖旧程序。SCIP 同理可指定 `$NLIP_SOFTWARE/scip-10.1.0`。所有软件已符合要求时，直接进入 A.2。
 
@@ -238,26 +238,9 @@ ldd "$SCIP_LIBRARY_DIR/libscip.so"
 
 `ldd` 出现 `not found` 时先解决依赖。不要把整个第三方 `lib64` 加入全局 `LD_LIBRARY_PATH`，下文把所需搜索路径写入新编译程序。
 
-以下三个源码段相互独立，仅执行需要新装的软件对应段。已完整下载的同版本归档可直接解包，跳过 `curl`。解包到该软件的新编译目录，保留已有可用安装。
+以下源码段相互独立，仅执行需要新装的软件对应段。已完整下载的同版本归档可直接解包，跳过 `curl`。解包到该软件的新编译目录，保留已有可用安装。
 
-**【仅缺少 UWrMaxSAT 2.0.6 时执行】** 一并准备其内部依赖。这里的内部 CaDiCaL 3.0.0 与独立 SAT 基线的 3.1.0 分开。
-
-```bash
-(
-set -e
-cd "$NLIP_SOFTWARE/downloads"
-while read -r name filename url; do
-  curl --fail --location --retry 3 --connect-timeout 20 --max-time 600 -o "$filename" "$url"
-  mkdir -p "$NLIP_SOFTWARE/src/$name"
-  tar -xzf "$filename" -C "$NLIP_SOFTWARE/src/$name" --strip-components=1
-done <<'SOURCES'
-uwrmaxsat uwr-2.0.6.tar.gz https://codeload.github.com/marekpiotrow/UWrMaxSat/tar.gz/refs/tags/v2.0.6
-cominisatps cominisatps.tar.gz https://codeload.github.com/marekpiotrow/cominisatps/tar.gz/f5a634f34eaefee40c043c2ca8062471b07650fa
-cadical cadical.tar.gz https://codeload.github.com/arminbiere/cadical/tar.gz/refs/tags/rel-3.0.0
-maxpre maxpre.tar.gz https://codeload.github.com/Laakeri/maxpre/tar.gz/721f5dd129a7d50bda2d1b0d6729877ac1d3d768
-SOURCES
-)
-```
+UWrMaxSAT 已决定复用现有2.0.0程序，本轮不下载或编译2.0.6。其内嵌SCIP版本尚未单独确认，不标记为SCIP10.1.0。
 
 **【仅缺少指定提交的 MaxHS 时执行】**
 
@@ -411,7 +394,7 @@ cp build/cadical "$NLIP_SOFTWARE/bin/cadical"
 )
 ```
 
-**【只有新编译 UWrMaxSAT 或 MaxHS 时执行】** 本段读取 SCIP 实际使用的 MPFR/GMP 库。两者都复用时跳过。
+**【只有新编译 MaxHS 时执行】** 本段读取 SCIP 实际使用的 MPFR/GMP 库。两者都复用时跳过。
 
 ```bash
 export MPFR_LIBRARY_FILE="$(ldd "$SCIP_LIBRARY_DIR/libscip.so" | awk '$1 ~ /^libmpfr\.so/ {print $3; exit}')"
@@ -426,45 +409,6 @@ printf 'SCIP 库目录 %s\nMPFR %s\nGMP %s\n' "$SCIP_LIBRARY_DIR" "$MPFR_LIBRARY
 ```
 
 若配套库无法解析，先让管理员解决 SCIP 的动态依赖。这里的软链接只建在 `$NLIP_SOFTWARE/link-libs/`，不修改系统库。
-
-**【仅新装 UWrMaxSAT 时执行】** 已复用符合要求的程序则跳过。 此内部 CaDiCaL 固定为 3.0.0，与刚才独立安装的 3.1.0 分开。
-
-```bash
-(
-set -e
-cd "$NLIP_SOFTWARE/src/cominisatps"
-for name in core simp mtl utils; do
-  if [[ ! -d "$name" ]]; then ln -sfn "minisat/$name" "$name"; fi
-done
-cd "$NLIP_SOFTWARE/src/cadical"
-patch -p1 < ../uwrmaxsat/cadical.patch
-./configure --no-contracts --no-tracing
-make -j2
-cd "$NLIP_SOFTWARE/src/maxpre"
-sed -i 's/-g/-D NDEBUG/' src/Makefile
-make lib -j2
-cd "$NLIP_SOFTWARE/src/uwrmaxsat"
-cp config.cadical config.mk
-"$AIJ_PYTHON" - <<'PY'
-import os
-from pathlib import Path
-p = Path('config.mk')
-t = p.read_text()
-t = t.replace('-lmpfr', os.environ['MPFR_LIBRARY_FILE'])
-t = t.replace('MCL_INCLUDE+=-I../scipoptsuite-10.0.3/scip/src -I../scipoptsuite-10.0.3/build/scip',
-              'MCL_INCLUDE+=-I' + os.environ['SCIP_ROOT'] + '/include')
-t = t.replace('MCL_LIB+=-L../scipoptsuite-10.0.3/build/lib -lscip -lsoplex-pic',
-              'MCL_LIB+=-L' + os.environ['SCIP_LIBRARY_DIR'] + ' -lscip')
-rpath = os.environ['CXX_RUNTIME_DIR'] + ':' + os.environ['SCIP_LIBRARY_DIR']
-t += '\nMCL_LIB+=-Wl,-rpath,' + rpath + '\n'
-p.write_text(t)
-PY
-make r -j2 LDFLAG_STATIC=
-cp build/release/bin/uwrmaxsat "$NLIP_SOFTWARE/bin/uwrmaxsat"
-)
-```
-
-如果从失败处重新编译，已经成功应用的 `patch` 不重复运行。修改源码或补丁状态不清楚时，重新解压该源码到空的新临时编译目录再做，不删正式结果。
 
 **【仅新装 MaxHS 时执行】** 启用 SCIP 后端，已复用指定提交及构建的程序则跳过。
 
@@ -512,14 +456,14 @@ bash 02_jobs/submit_all.sh
 
 ### 3. 正式实验
 
-主批使用同样的两步操作，提交后无需保持终端在线。第一条显示 **197 个配置、14,337 次运行**，第二条提交配置数组并保存作业编号，数组结束后自动汇总。
+主批使用同样的两步操作，提交后无需保持终端在线。第一条显示 **213 个配置、14,105 次运行**，第二条提交配置数组并保存作业编号，数组结束后自动汇总。
 
 ```bash
 bash 02_jobs/submit_shell.sh main
 bash 02_jobs/submit_all.sh
 ```
 
-共享消融单独提交，预期 **2 个配置、411 次运行**。协调账户配额后执行。
+共享消融单独提交，预期 **2 个配置、309 次运行**。协调账户配额后执行。
 
 ```bash
 bash 02_jobs/submit_shell.sh decomposition
@@ -541,3 +485,7 @@ source 02_jobs/submit_shell.sh
 程序等待该批作业结束，检查结果是否齐全、成功结果是否通过原问题验解，再导出 `all_results.csv`、`status-counts.json`、`run-info.json` 和 `slurm-accounting.psv`。消融批次同样单独导出。需要将这四个文件提交 GitHub 时，在命令末尾加 `--push`。
 
 生成的计划、缓存、环境、本地测试和原始运行日志均不进入源码提交。`TIMEOUT`、`OOM` 等真实失败保留在结果中，作业结束不等于所有实例成功。
+
+## MatriCS 当前剩余事项
+
+参见 [转换手册的当前就绪状态](MATRICS_EXPORT.md#当前就绪状态2026-12-07)。编码环境与输入已准备；计算节点小例、24份AES完整检查仍未执行。MaxHS的SCIP构建和直接基线环境尚未就绪。UWrMaxSAT已确定复用2.0.0，不再将版本差异列为待决定事项。

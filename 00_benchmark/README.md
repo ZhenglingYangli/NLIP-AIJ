@@ -40,11 +40,8 @@ Converted models have been checked against original expressions, geometry or ava
 
 ## BIN+D coverage
 
-This is a mechanism-scope assessment, not a new performance result or a matrix change. The current formal matrix still enables BIN+D for MIPO and SMT only.
+The formal BIN+D comparison covers 353 inputs: MIPO 159, SMT 150, MINLPLib 4, KeeLoq 4, AES 6 and packing 30. The 879 main inputs are unchanged.
 
-- **MIPO**: the 159 selected multivalued-integer inputs are decomposition candidates. The 102 purely binary inputs use the binary objective fast path, so enabling D does not change their objective encoding.
-- **SMT**: the 150 selected bounded polynomial decision inputs retain the existing BIN+D comparison.
-- **Additional candidates, 44 inputs**: all 30 packing models, four KeeLoq models, six AES models, and MINLPLib `hmittelman`, `nvs04`, `nvs07`, `nvs16`. The binary `hmittelman`, KeeLoq and AES inputs qualify through their nonlinear constraints, not through the binary objective fast path.
-- **No additional D route found**: QPLIB, DiverseSAT, the other 32 selected MINLPLib models, CKP-DKS, Classical CKP, Hadamard and Vision. The four nonbinary QPLIB models and all 36 selected MINLPLib models were inspected after the current preprocessing; wide original bounds did not cause the quadratic models to trigger D after that step. The pure-binary objective families use their existing fast path.
+MIPO uses `mipo_bin_d_list.txt`, selecting the 93 inputs on [-10,10] and 66 inputs on [-1,1]. MINLPLib uses `minlplib_bin_d_list.txt`: hmittelman, nvs04, nvs07 and nvs16. The other four families use their complete main manifests. The 102 Boolean MIPO objectives and CKP/Hadamard/Vision objectives keep their existing fast path without an additional D run.
 
-The 44 additional candidates have not been added to the formal matrix or the shared/unshared ablation. Activating them would require updating the method lists and the complete AES check to cover the added D formulas. Existing conversion correctness evidence was reused; this assessment did not rerun large encodings.
+The separate multiplication-node cache ablation covers MIPO 159 and SMT 150 only. It disables that cache, not every form of AND sharing. The encoder algorithms and auxiliary-definition policies are unchanged. Runtime decomposition statistics distinguish the configured scope from actual mechanism use; preprocessing outcomes and resource failures remain in the results.

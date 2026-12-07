@@ -2,6 +2,19 @@
 
 代码从 GitHub 更新，数据单独上传。当前正式清单为879个输入。第1–6步准备编码环境、检查完整公式并导出WCNF/CNF，不需要安装外部MaxSAT求解器或商业基线。第7步将已导出的公式交给外层测试脚本，通过单实例入口调用已安装的求解器。
 
+## 当前就绪状态（2026-12-07）
+
+879个清单输入已在MatriCS定位，223个新增JSON已同步。Python3.11.7项目环境已安装固定编码依赖，核心导入和最小SAT调用通过。启动入口已处理账户旧AIJ_PYTHON/PYTHONHOME的干扰。44份小例、24份AES、3299份正式转换均已生成计划，尚未提交任何作业；计算节点运行、AES完整编码与正式性能结果尚待完成。
+
+转换阶段不需要外部MaxSAT程序。求解阶段仍有以下事项。
+
+- MaxHS配置入口 `/users/scherif/ComputeSpace/solvers/bin/maxhs` 尚不存在。已有 `/users/scherif/ComputeSpace/solvers/maxhs` 提供CPLEX选项，与约定的SCIP构建及 `-optimizer=scip -optimizer-threads=1 -no-lp-harden-reduced` 参数不匹配，不能仅改路径替代。需准备约定构建，或另行决定修改MaxHS实验模式。
+- UWrMaxSAT按用户决定复用现有2.0.0，配置参数的帮助调用已通过。其内嵌SCIP版本尚未独立确认；未完成计算节点端到端小例。
+- WMaxCDCL、CaDiCaL与EvalMaxRes/nuwls已定位，启动检查不等于计算节点求解与原问题验解通过。
+- 本次项目环境仅安装编码依赖。SCIP/PySCIPOpt、CP-SAT、Gurobi、cvc5的基线环境和计算节点可用授权尚待准备或核对。
+
+BIN与BIN+D的辅助定义方式保持现状，相关控制变量问题按用户决定暂不修改；实验不能把全部差异归因于分解本身。BIN+D实例范围已确定为353个，乘法节点缓存消融覆盖MIPO159与SMT150。
+
 ## 1. 本地上传新增数据
 
 在 Windows PowerShell 执行。`matrics_sami` 是已有 SSH 别名。
@@ -78,7 +91,7 @@ PY
 BASH
 ```
 
-如环境和数据位置不同，只修改 `NLIP-instance-export/submit_shell.sh` 开头的 `REPO`、`PYTHON`、`BENCHMARK_ROOT`。模块可填写 `ENV_COMMANDS`。默认路径与上面一致。
+如环境和数据位置不同，只修改 `NLIP-instance-export/submit_shell.sh` 开头的 `REPO`、`PYTHON`、`BENCHMARK_ROOT`。`PYTHON` 明确指定项目环境，避免账户历史 `AIJ_PYTHON` 指向3.9.20。模块可填写 `ENV_COMMANDS`。默认路径与上面一致。
 
 ## 4. 确认输入齐全，运行小例
 
@@ -110,7 +123,7 @@ bash submit_all.sh
 squeue -u "$USER"
 ```
 
-预期40份小例公式。记住准备命令输出的 `batch` 路径；作业结束后执行 `cat '实际batch路径/summary.json'`，应为40项 `ENCODED`。这是站点环境检查，不代表完整大实例均能完成。
+预期44份小例公式。记住准备命令输出的 `batch` 路径；作业结束后执行 `cat '实际batch路径/summary.json'`，应为44项 `ENCODED`。这是站点环境检查，不代表完整大实例均能完成。
 
 ## 5. AES 完整编码检查
 
@@ -123,7 +136,7 @@ bash submit_all.sh
 squeue -u "$USER"
 ```
 
-预期18份公式。作业申请一个 `bigmem-amd` 独占节点、18核、290G、3小时。每份编码最多3600秒和16GiB RSS，编码后逐份以120秒和16GiB检查作者赋值、目标恢复和原问题回代。编码前不固定原变量。
+预期24份公式。作业申请一个 `bigmem-amd` 独占节点、18核、290G、4小时。每份编码最多3600秒和16GiB RSS，编码后逐份以120秒和16GiB检查作者赋值、目标恢复和原问题回代。编码前不固定原变量。
 
 作业结束后，将实际批次路径填入并查看。
 
@@ -134,7 +147,7 @@ cat "$BATCH/aes-check.json"
 tail -n 25 "$BATCH"/slurm-*.log
 ```
 
-通过条件是18项 `ENCODED`，`aes-check.json` 的 `passed` 为 `true`，18项检查均为 `CHECKED`，日志出现 `AES CHECK PASSED`。如有TIMEOUT/OOM/INVALID，保留结果并据此处理，不能只看Slurm作业完成状态。
+通过条件是24项 `ENCODED`，`aes-check.json` 的 `passed` 为 `true`，24项检查均为 `CHECKED`，日志出现 `AES CHECK PASSED`。如有TIMEOUT/OOM/INVALID，保留结果并据此处理，不能只看Slurm作业完成状态。
 
 ## 6. 正式转换与交接
 
@@ -146,7 +159,7 @@ bash submit_shell.sh formal
 bash submit_all.sh
 ```
 
-预期3459份公式计划，包括3048份主编码和411份共享消融。默认一个 `bigmem-amd` 独占节点、60个实例并发、970G、60小时作业上限；每实例3600秒和16GiB RSS。作业时限是预算上限，不是运行时间预测。不要同时提交第二个正式NLIP批次。
+预期3299份公式计划，包括2990份主编码和309份共享消融。默认一个 `bigmem-amd` 独占节点、60个实例并发、970G、57小时作业上限；每实例3600秒和16GiB RSS。作业时限是预算上限，不是运行时间预测。不要同时提交第二个正式NLIP批次。
 
 转换结果保存在准备命令显示的批次目录。完整交接该目录，保留 `plan.json`、`encoding_results.csv`、`summary.json`、各任务的 `result.json`、公式和 `recovery.pkl`。WCNF对应优化任务，CNF对应判定任务；失败任务保留状态和日志。
 
@@ -163,7 +176,7 @@ bash submit_all.sh
 bash /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export/run_wmaxcdcl.sh "$1"
 ```
 
-入口默认使用以下路径。只有现场位置不同时才设置 `AIJ_PYTHON` 或 `NLIP_WMAXCDCL` 环境变量。
+入口默认使用以下路径。现场位置不同则修改该脚本开头的 `PYTHON`，求解器可通过 `NLIP_WMAXCDCL` 指定。
 
 ```text
 Python   /users/scherif/ComputeSpace/solvers/nlip-python311/bin/python

@@ -9,7 +9,7 @@ ROOT=$(cd "$JOBS/.." && pwd -P)
 # 1. 环境。MatriCS先 module load python/3.11.7；项目虚拟环境只隔离依赖。
 # 按需先用 module avail python / module avail gcc 查询模块；不用模块则留空。
 # 示例 ENV_COMMANDS='module load python/3.11.7'；编译所需模块按本站配置添加。
-export ENV_COMMANDS=''
+export ENV_COMMANDS='module load python/3.11.7; unset PYTHONHOME'
 export NLIP_PROJECT="$ROOT"
 export NLIP_BOOTSTRAP_PYTHON='/softs/new-install/python/3.11.7/bin/python3'
 export AIJ_PYTHON='/users/scherif/ComputeSpace/solvers/nlip-python311/bin/python'
@@ -28,9 +28,9 @@ export NLIP_MIPO_ROOT='/scratch/scherif/NLIP/benchmarks/mipo'
 export NLIP_SOFTWARE='/users/scherif/ComputeSpace/solvers'
 export NLIP_MAXHS="$NLIP_SOFTWARE/bin/maxhs"
 export NLIP_WMAXCDCL='/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static'
-export NLIP_UWRMAXSAT="$NLIP_SOFTWARE/bin/uwrmaxsat"
-export NLIP_EVALMAXRES="$NLIP_SOFTWARE/bin/EvalMaxSAT"
-export NLIP_EVALMAXRES_HELPER="$NLIP_SOFTWARE/bin/nuwls"
+export NLIP_UWRMAXSAT="$NLIP_SOFTWARE/UWrMaxSAT_MSE26/bin/uwrmaxsat"
+export NLIP_EVALMAXRES="$NLIP_SOFTWARE/EvalMaxRes_MSE26/bin/EvalMaxSAT"
+export NLIP_EVALMAXRES_HELPER="$NLIP_SOFTWARE/EvalMaxRes_MSE26/bin/nuwls"
 export NLIP_CADICAL='/scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical'
 
 # 4. SCIP 10.1.0 安装根目录；Gurobi 需要计算节点可用的完整授权。

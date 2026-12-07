@@ -78,8 +78,8 @@ def check_batch(batch):
         write_json(check / 'result.json', result)
         records.append({'id': task['id'], 'status': result['status'], 'verified': result.get('verified', False),
                         'wall_seconds': result['wall_seconds'], 'error': result.get('error')})
-    passed = len(records) == 18 and all(r['status'] == 'CHECKED' and r['verified'] for r in records)
-    write_json(batch / 'aes-check.json', {'passed': passed, 'expected': 18, 'results': records})
+    passed = len(records) == 24 and all(r['status'] == 'CHECKED' and r['verified'] for r in records)
+    write_json(batch / 'aes-check.json', {'passed': passed, 'expected': 24, 'results': records})
     print('AES CHECK PASSED' if passed else 'AES CHECK INCOMPLETE OR FAILED', flush=True)
     if not passed:
         raise SystemExit(1)

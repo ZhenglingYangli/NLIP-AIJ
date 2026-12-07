@@ -6,15 +6,15 @@ rm -f -- "$HERE/submit_all.sh"
 # ================= 配置区，只修改这里 =================
 # 调用指定仓库，不复制编码算法。已有环境可通过环境变量传入。
 REPO=${NLIP_REPO:-'/scratch/scherif/NLIP/AIJ/repo'}
-PYTHON=${AIJ_PYTHON:-'/users/scherif/ComputeSpace/solvers/nlip-python311/bin/python'}
-ENV_COMMANDS=''  # 按需填写实际 module load 命令
+PYTHON='/users/scherif/ComputeSpace/solvers/nlip-python311/bin/python'
+ENV_COMMANDS='module load python/3.11.7; unset PYTHONHOME'  # 按需填写实际 module load 命令
 
 # 真实数据可在项目之外；smoke 使用原仓库自带小例，不读取下面三个目录。
 BENCHMARK_ROOT=${NLIP_BENCHMARK_ROOT:-'/scratch/scherif/NLIP/benchmarks'}
 DIVERSE_ROOT="$BENCHMARK_ROOT/diverse_sat"
 MIPO_ROOT="$BENCHMARK_ROOT/mipo"
 
-# smoke 为十二家族接口小例；formal 转换全部清单；aes-check 检查六例的18份完整公式。
+# smoke 为十二家族接口小例；formal 转换全部清单；aes-check 检查六例的24份完整公式。
 # all 包含主批编码与共享消融；main / decomposition 可分别生成。
 PROFILE=${1:-smoke}
 MATRIX=all
