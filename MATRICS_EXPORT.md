@@ -127,7 +127,7 @@ squeue -u "$USER"
 
 ## 5. AES 完整编码检查
 
-小例成功后执行。目前这一步仍待MatriCS实际结果，发布代码不代表已经通过。
+小例作业723925已在MatriCS完成，44/44份编码成功。AES作业723938已完成，结果如下；以下命令供以后查阅，不需要重复提交。
 
 ```bash
 cd /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export
@@ -147,11 +147,11 @@ cat "$BATCH/aes-check.json"
 tail -n 25 "$BATCH"/slurm-*.log
 ```
 
-通过条件是24项 `ENCODED`，`aes-check.json` 的 `passed` 为 `true`，24项检查均为 `CHECKED`，日志出现 `AES CHECK PASSED`。如有TIMEOUT/OOM/INVALID，保留结果并据此处理，不能只看Slurm作业完成状态。
+实际结果为20项 `ENCODED`，且20项参考赋值、目标恢复和原问题回代均为 `CHECKED`。`aes_8bit_template_tasca_256support` 的OH、UNA、BIN、BIN+D四项在16 GiB单实例上限下为 `OOM`。`aes-check.json` 的 `passed=false` 和Slurm退出码1如实表示未达到24/24，不是其余20项正确性失败。本次保持879输入及16 GiB统一预算，正式转换保留该实例和失败状态；不得将4项OOM当成求解器超时或从结果中删去。
 
 ## 6. 正式转换与交接
 
-上述站点检查完成后再准备正式批次。
+小例已通过；AES预检的20项成功、4项OOM已记录。按相同预算准备正式批次，并保留所有成功与失败记录。
 
 ```bash
 cd /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export

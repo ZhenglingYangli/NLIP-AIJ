@@ -28,7 +28,7 @@
 
 MIPO原始870个文件保留，清单只取261个。新家族均读取外部JSON，目录名为 `minlplib`、`ckp_dks`、`ckp_classical`、`keeloq`、`aes`、`hadamard`、`vision`、`packing3d`，放在 `NLIP_BENCHMARK_ROOT` 下。MINLPLib的精确缩放上限由 `config.json` 的家族设置传入运行器及独立导出器，操作者不必另改核心代码。
 
-BIN+D 覆盖353个输入，分别为 MIPO159、SMT150、MINLPLib4、KeeLoq4、AES6、装箱30。MIPO 和 MINLPLib 的子集分别见 mipo_bin_d_list.txt、minlplib_bin_d_list.txt。乘法节点共享消融保留 MIPO159／WMaxCDCL、SMT150／CaDiCaL，共309次。算法与辅助变量定义方式保持不变。配置随源码发布。独立转换及AES检查见 [MatriCS转换步骤](MATRICS_EXPORT.md)。AES完整编码仍待在MatriCS执行，发布源码不表示该检查已经完成。普通pilot仍用四个固定真实输入检查63个代表性配置，不将大型AES最优化作为60秒环境检查的通过条件。完整新矩阵尚未产生正式性能结果。
+BIN+D 覆盖353个输入，分别为 MIPO159、SMT150、MINLPLib4、KeeLoq4、AES6、装箱30。MIPO 和 MINLPLib 的子集分别见 mipo_bin_d_list.txt、minlplib_bin_d_list.txt。乘法节点共享消融保留 MIPO159／WMaxCDCL、SMT150／CaDiCaL，共309次。算法与辅助变量定义方式保持不变。配置随源码发布。独立转换及AES检查见 [MatriCS转换步骤](MATRICS_EXPORT.md)。AES完整检查已经在MatriCS执行，20/24份公式编码及参考解回代通过，256support的四种编码达到16 GiB上限并记为OOM。普通pilot仍用四个固定真实输入检查63个代表性配置，不将大型AES最优化作为60秒环境检查的通过条件。完整新矩阵尚未产生正式性能结果。
 
 ### 2. 输入与计时
 
@@ -488,4 +488,4 @@ source 02_jobs/submit_shell.sh
 
 ## MatriCS 当前剩余事项
 
-参见 [转换手册的当前就绪状态](MATRICS_EXPORT.md#当前就绪状态2026-12-07)。编码环境与输入已准备；计算节点小例、24份AES完整检查仍未执行。MaxHS的SCIP构建和直接基线环境尚未就绪。UWrMaxSAT已确定复用2.0.0，不再将版本差异列为待决定事项。
+参见 [转换手册的当前就绪状态](MATRICS_EXPORT.md#当前就绪状态2026-12-07)。编码环境与输入已准备；计算节点小例44/44通过，AES完整检查20份成功并通过参考解验证、4份OOM。MaxHS的SCIP构建和直接基线环境尚未就绪。UWrMaxSAT已确定复用2.0.0，不再将版本差异列为待决定事项。
