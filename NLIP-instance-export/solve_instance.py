@@ -119,11 +119,14 @@ def main():
     parser.add_argument('--solver', required=True, choices=['WMAXCDCL', 'MAXHS', 'UWRMAXSAT', 'EVALMAXRES', 'CADICAL'])
     parser.add_argument('--output', type=Path, help='new result directory; default task/solve-SOLVER')
     parser.add_argument('--repo', type=Path, help='override the encoder repository saved in job.json')
-    parser.add_argument('--command', nargs=argparse.REMAINDER, required=True,
-                        help='executable and arguments; the formula path is appended')
+    parser.add_argument('--executable', help='override the executable; retain the configured arguments')
+    parser.add_argument('--command', nargs=argparse.REMAINDER,
+                        help='explicit custom command; overrides the configured executable and arguments')
     args = parser.parse_args()
-    if not args.command:
+    if args.command == []:
         parser.error('--command needs an executable')
+    if args.command and args.executable:
+        parser.error('choose --executable or --command, not both')
     source = args.input.resolve()
     folder = source if source.is_dir() else source.parent
     encoded = json.loads((folder / 'result.json').read_text())
@@ -135,6 +138,20 @@ def main():
     output = (args.output or folder / ('solve-' + args.solver)).resolve()
     output.mkdir(parents=True, exist_ok=False)
     repo = str(args.repo or os.environ.get('NLIP_REPO') or job['repo'])
+    config = json.loads((Path(repo) / '02_jobs/config.json').read_text())
+    metadata = dict(config['solver_metadata'][args.solver])
+    custom_command = args.command is not None
+    if custom_command:
+        metadata['seed_policy'] = 'custom command; inspect recorded arguments'
+    else:
+        executable = args.executable or os.environ.get('NLIP_' + args.solver) or config['solver_paths'][args.solver]
+        options = list(config['external_solver_args'][args.solver])
+        if args.solver == 'MAXHS':
+            options = ['-printSoln', '-printSoln-old-format'] + options
+        if args.solver == 'EVALMAXRES':
+            index = options.index('--path_anytime_solver')
+            options[index + 1] = os.environ.get('NLIP_EVALMAXRES_HELPER') or str(Path(executable).parent / 'nuwls')
+        args.command = [executable] + options
     from convert_instances import attach, write_json
     attach(repo)
     stop = threading.Event()
@@ -142,7 +159,8 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     request = dict(repo=repo, task=job['task'], output=str(output), solver=args.solver,
                    encoding_result=str(folder / 'result.json'), budget_seconds=budget,
-                   encode_wall_seconds=encoding, command=args.command)
+                   encode_wall_seconds=encoding, command=args.command, solver_metadata=metadata,
+                   custom_command=custom_command)
     result = dict(status=encoded['status'], verified=False, solve_wall_seconds=0.0, verify_wall_seconds=0.0)
     remaining = max(0.0, budget - encoding)
     if encoded['status'] == 'ENCODED' and remaining > 0:
@@ -171,7 +189,8 @@ def main():
     result.update(solver=args.solver, input=job['input'], task=job['task'], encoding=job['encoding'],
                   encode_wall_seconds=encoding, budget_seconds=budget, encoding_status=encoded['status'],
                   total_wall_seconds=total, external_command=request['command'],
-                  host=platform.node(), python_version=sys.version)
+                  host=platform.node(), python_version=sys.version,
+                  solver_metadata=metadata, custom_command=custom_command)
     write_json(output / 'result.json', result)
     status_line = {'OPTIMAL': 'OPTIMUM FOUND', 'FEASIBLE': 'SATISFIABLE',
                    'SAT': 'SATISFIABLE', 'UNSAT': 'UNSATISFIABLE'}.get(result['status'], 'UNKNOWN')

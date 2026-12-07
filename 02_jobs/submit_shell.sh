@@ -23,12 +23,12 @@ export NLIP_DIVERSE_ROOT='/scratch/scherif/NLIP/benchmarks/diverse_sat'
 export NLIP_MIPO_ROOT='/scratch/scherif/NLIP/benchmarks/mipo'
 
 # 3. 求解器。优先复用已有安装，新安装仍放在共享 solvers 目录。
-# 已填学长提供的三个入口；MaxHS、EvalMaxRes/nuwls 的实际位置需要确认。
-# WMaxCDCL S6 和 UWrMaxSAT 竞赛入口的调用适配仍待完成，参见 README 的部署状态。
+# WMaxCDCL 与 CaDiCaL 使用学长提供的独立程序；其余独立程序的位置需现场确认。
+# 参数和种子口径统一读取 config.json，不使用竞赛启动脚本替代独立程序。
 export NLIP_SOFTWARE='/users/scherif/ComputeSpace/solvers'
 export NLIP_MAXHS="$NLIP_SOFTWARE/bin/maxhs"
-export NLIP_WMAXCDCL='/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/run_EXACT-W_wmaxcdclS6'
-export NLIP_UWRMAXSAT='/scratch/jzhang/SATSolvers/UWrMaxSAT_MSE26/bin/run_EXACT-W'
+export NLIP_WMAXCDCL='/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static'
+export NLIP_UWRMAXSAT="$NLIP_SOFTWARE/bin/uwrmaxsat"
 export NLIP_EVALMAXRES="$NLIP_SOFTWARE/bin/EvalMaxSAT"
 export NLIP_EVALMAXRES_HELPER="$NLIP_SOFTWARE/bin/nuwls"
 export NLIP_CADICAL='/scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical'

@@ -5,10 +5,10 @@
   "manifest_root": "../00_benchmark/manifests",
   "solver_paths": {
     "MAXHS": "/users/scherif/ComputeSpace/solvers/bin/maxhs",
-    "WMAXCDCL": "/users/scherif/ComputeSpace/solvers/bin/wmaxcdcl_static",
+    "WMAXCDCL": "/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static",
     "UWRMAXSAT": "/users/scherif/ComputeSpace/solvers/bin/uwrmaxsat",
     "EVALMAXRES": "/users/scherif/ComputeSpace/solvers/bin/EvalMaxSAT",
-    "CADICAL": "/users/scherif/ComputeSpace/solvers/bin/cadical"
+    "CADICAL": "/scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical"
   },
   "profiles": {
     "smoke": {
@@ -166,24 +166,87 @@
   "solver_metadata": {
     "MAXHS": {
       "release": "ASchidler/MaxHS b1e21b67cfe8ac2fd6b2dfb4b2b6b74eb3585740",
-      "mode": "SCIP 10.1.0; optimizer-threads=1; no-lp-harden-reduced"
+      "mode": "SCIP 10.1.0; optimizer-threads=1; no-lp-harden-reduced",
+      "seed_policy": "fixed-build component defaults; no RNG override"
     },
     "WMAXCDCL": {
       "release": "MSE2026 WMaxCDCL2026",
-      "mode": "standalone wmaxcdcl_static"
+      "mode": "standalone wmaxcdcl_static; verb=0; rnd-seed=91648253",
+      "seed_policy": "explicit rnd-seed=91648253, matching the source default"
     },
     "UWRMAXSAT": {
       "release": "UWrMaxSat v2.0.6",
-      "mode": "MaxPre; SCIP 10.1.0 sequential; no-par"
+      "mode": "MaxPre; SCIP 10.1.0 sequential; no-par",
+      "seed_policy": "fixed-build component defaults; no RNG override"
     },
     "EVALMAXRES": {
       "release": "MSE2026 EvalMaxRes",
-      "mode": "exact; nuwls helper"
+      "mode": "exact; nuwls helper",
+      "seed_policy": "fixed-build defaults including nuwls; no exposed seed option; deterministic repeats not claimed"
     },
     "CADICAL": {
       "release": "CaDiCaL 3.1.0",
-      "mode": "standalone sequential SAT"
+      "mode": "standalone sequential SAT",
+      "seed_policy": "fixed-version default seed=0"
+    },
+    "SCIP-NATIVE": {
+      "release": "SCIP 10.1.0 / PySCIPOpt 6.3.0",
+      "mode": "native nonlinear; one thread; exact original-witness check",
+      "seed_policy": "randomization/randomseedshift=0; remaining component defaults"
+    },
+    "SCIP-MILP": {
+      "release": "SCIP 10.1.0 / PySCIPOpt 6.3.0",
+      "mode": "explicit MILP; one thread; exact original-witness check",
+      "seed_policy": "randomization/randomseedshift=0; remaining component defaults"
+    },
+    "Z3": {
+      "release": "z3-solver 5.4.1.0",
+      "mode": "Optimize for optimization; Solver for decision",
+      "seed_policy": "fixed-version defaults; no RNG override"
+    },
+    "CP-SAT": {
+      "release": "OR-Tools 9.15.6755",
+      "mode": "num_search_workers=1",
+      "seed_policy": "random_seed=0"
+    },
+    "GUROBI": {
+      "release": "14.0.0",
+      "mode": "Threads=1; NonConvex=2; zero relative and absolute MIP gap",
+      "seed_policy": "Seed=0"
+    },
+    "CVC5": {
+      "release": "1.4.2",
+      "mode": "SMT decision; incremental; model production",
+      "seed_policy": "seed=0"
     }
   },
-  "external_solver_args": {}
+  "external_solver_args": {
+    "MAXHS": [
+      "-optimizer=scip",
+      "-optimizer-threads=1",
+      "-no-lp-harden-reduced"
+    ],
+    "WMAXCDCL": [
+      "-verb=0",
+      "-rnd-seed=91648253"
+    ],
+    "UWRMAXSAT": [
+      "-no-bin",
+      "-no-sat",
+      "-no-par",
+      "-maxpre-time=60",
+      "-scip-cpu=900",
+      "-scip-cpu-add=400",
+      "-m",
+      "-bm"
+    ],
+    "EVALMAXRES": [
+      "--noSaveCores",
+      "--noSimplify",
+      "--path_anytime_solver",
+      "/users/scherif/ComputeSpace/solvers/bin/nuwls"
+    ],
+    "CADICAL": []
+  },
+  "repeats_per_configuration": 1
 }

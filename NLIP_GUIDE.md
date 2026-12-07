@@ -1,6 +1,6 @@
 # NLIP-AIJ 实验方案与运行步骤
 
-> 2026.12.06　代码仓库为 [NLIP-AIJ](https://github.com/ZhenglingYangli/NLIP-AIJ)
+> 2026.12.07　代码仓库为 [NLIP-AIJ](https://github.com/ZhenglingYangli/NLIP-AIJ)
 
 ## 一、实验方案
 
@@ -28,7 +28,7 @@
 
 MIPO原始870个文件保留，清单只取261个。新家族均读取外部JSON，目录名为 `minlplib`、`ckp_dks`、`ckp_classical`、`keeloq`、`aes`、`hadamard`、`vision`、`packing3d`，放在 `NLIP_BENCHMARK_ROOT` 下。MINLPLib的精确缩放上限由 `config.json` 的家族设置传入运行器及独立导出器，操作者不必另改核心代码。
 
-新增三类沿用 OH／UNA／BIN，正式 BIN+D 与共享消融仍只在 MIPO 和 SMT 运行。配置随源码发布。独立转换及AES检查见 [MatriCS转换步骤](MATRICS_EXPORT.md)。AES完整编码仍待在MatriCS执行，发布源码不表示该检查已经完成。普通pilot仍用四个固定真实输入检查63个代表性配置，不将大型AES最优化作为60秒环境检查的通过条件。完整新矩阵尚未产生正式性能结果。
+当前矩阵的 BIN+D 与共享消融仍只在 MIPO 和 SMT 运行。结构核对确认另有44个适合增加BIN+D对照的输入，名单与依据见 [数据说明](00_benchmark/README.md)。这些候选尚未自动加入当前矩阵，当前任务总数保持不变。配置随源码发布。独立转换及AES检查见 [MatriCS转换步骤](MATRICS_EXPORT.md)。AES完整编码仍待在MatriCS执行，发布源码不表示该检查已经完成。普通pilot仍用四个固定真实输入检查63个代表性配置，不将大型AES最优化作为60秒环境检查的通过条件。完整新矩阵尚未产生正式性能结果。
 
 ### 2. 输入与计时
 
@@ -45,11 +45,11 @@ MIPO 使用作者原始 TXT 转换得到的 JSON，已有完整 JSON 直接复�
 | 程序 | 版本／模式 | 脚本中的路径变量 | 当前启动参数或关键设置 |
 |---|---|---|---|
 | MaxHS | ASchidler/MaxHS `b1e21b67cfe8ac2fd6b2dfb4b2b6b74eb3585740`，SCIP 10.1.0 构建 | `NLIP_MAXHS` | `-printSoln -printSoln-old-format -optimizer=scip -optimizer-threads=1 -no-lp-harden-reduced` |
-| WMaxCDCL | MSE2026 独立 `wmaxcdcl_static` | `NLIP_WMAXCDCL` | 无附加参数 |
+| WMaxCDCL | MSE2026 独立 `wmaxcdcl_static` | `NLIP_WMAXCDCL` | `-verb=0 -rnd-seed=91648253` |
 | UWrMaxSAT | 2.0.6，MaxPre 与顺序 SCIP 阶段 | `NLIP_UWRMAXSAT` | `-no-bin -no-sat -no-par -maxpre-time=60 -scip-cpu=900 -scip-cpu-add=400 -m -bm` |
 | EvalMaxRes | MSE2026，程序名 `EvalMaxSAT` | `NLIP_EVALMAXRES`、`NLIP_EVALMAXRES_HELPER` | `--noSaveCores --noSimplify --path_anytime_solver` 后接同包 `nuwls` 路径 |
 | CaDiCaL | 3.1.0，独立 SAT | `NLIP_CADICAL` | 无附加参数 |
-| SCIP-native | SCIP 10.1.0 / PySCIPOpt 6.3.0 | `AIJ_PYTHON`、`SCIP_ROOT` | 单线程，seed=0，feastol=1e-9，相对及绝对 gap=0 |
+| SCIP-native | SCIP 10.1.0 / PySCIPOpt 6.3.0 | `AIJ_PYTHON`、`SCIP_ROOT` | 单线程，randomseedshift=0，feastol=1e-9，相对及绝对 gap=0 |
 | SCIP-MILP | 与 SCIP-native 使用同一 SCIP 10.1.0 / PySCIPOpt 6.3.0 | `AIJ_PYTHON`、`SCIP_ROOT` | 显式线性化，全部约束线性；其余线程、容差与预算同 native |
 | Z3 | z3-solver 5.4.1.0 | `AIJ_PYTHON` | 优化用 Optimize，有界 SMT 用 Solver |
 | CP-SAT | OR-Tools 9.15.6755 | `AIJ_PYTHON` | 单线程，seed=0，有理系数精确缩放 |
@@ -58,19 +58,35 @@ MIPO 使用作者原始 TXT 转换得到的 JSON，已有完整 JSON 直接复�
 
 SCIP-MILP 复用已经安装的 SCIP 和 PySCIPOpt，无需另下载一个程序。`experiment.py` 选择 `SCIP-MILP`，`worker.py` 调用既有 `milp` 路线，结果保留独立方法名称。建模时间计入总预算，返回解回代原问题。
 
-各 Python 基线按剩余求解预算设置内部时限。参数由求解接口和 `02_jobs/config.cluster.json` 的 `external_solver_args` 提供。
+各 Python 基线按剩余求解预算设置内部时限。外部后端参数统一保存在 `02_jobs/config.json` 的 `external_solver_args`，版本、模式、种子口径在 `solver_metadata`。站点配置工具只解析可执行文件和nuwls路径，单实例入口直接读取同一份默认参数。MaxHS输出模型的两个参数由现有调用接口补齐。
 
-**已填入脚本配置区 的 MatriCS 路径与接入状态**
+**种子与重复口径**
 
-| 程序 | 学长提供的入口 | 当前 NLIP 的处理 |
+每个实例与方法运行一次，不增加重复种子维度。MIPO的0、1、2是每组参数中三个不同输入的编号，不是求解种子。
+
+| 求解器 | 固定口径 |
+|---|---|
+| WMaxCDCL | 显式 `-rnd-seed=91648253`，与当前源代码默认值相同；该选项要求大于0 |
+| SCIP-native / SCIP-MILP | `randomization/randomseedshift=0`，其余组件参数保持固定版本默认 |
+| CP-SAT / Gurobi / cvc5 | 分别为 `random_seed=0`、`Seed=0`、`seed=0` |
+| CaDiCaL | 固定3.1.0版本，使用默认seed=0 |
+| Z3 | 固定版本默认，不额外覆盖随机参数 |
+| MaxHS / UWrMaxSAT | 固定构建与组件默认，不额外覆盖随机参数 |
+| EvalMaxRes及nuwls | 固定发行包与默认设置；当前前端未暴露独立种子选项，不宣称重复运行完全确定 |
+
+统一的是固定版本、固定参数和如实记录的种子策略，并非所有软件强行使用相同数字。`repeats_per_configuration=1` 记录当前单次运行方案。MaxHS的core seeding选项不是随机种子选项。
+
+**MatriCS入口与待确认项**
+
+| 程序 | 路径 | 状态 |
 |---|---|---|
-| CaDiCaL 3.1.0 | `/scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical` | 已填入 `NLIP_CADICAL`，现场核对版本和权限 |
-| WMaxCDCL S6 | `/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/run_EXACT-W_wmaxcdclS6` | **待接入确认**。同名发行包入口调用 `wmaxcdcl_static_scip -verb=0`，与当前独立版不同，采用时需同步模式记录并验解 |
-| UWrMaxSAT MSE26 | `/scratch/jzhang/SATSolvers/UWrMaxSAT_MSE26/bin/run_EXACT-W` | **待适配**。当前接口会自动添加参数，须核对脚本的参数和工作目录约定，不能直接替换路径后开跑 |
-| MaxHS | **实际路径待确认** | 核对上表版本和 SCIP 构建 |
-| EvalMaxRes、nuwls | **实际路径待确认** | 当前 NLIP 接口需要这两个可执行文件 |
+| WMaxCDCL | `/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static` | 学长提供的独立程序路径；两阶段与端到端入口均采用此模式 |
+| CaDiCaL | `/scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical` | 学长提供的路径，现场确认权限和版本 |
+| UWrMaxSAT | `/users/scherif/ComputeSpace/solvers/bin/uwrmaxsat` | 默认部署位置，实际独立程序位置待确认 |
+| MaxHS | `/users/scherif/ComputeSpace/solvers/bin/maxhs` | 默认部署位置，实际安装及SCIP构建待确认 |
+| EvalMaxRes / nuwls | `/users/scherif/ComputeSpace/solvers/bin/EvalMaxSAT`、同目录`nuwls` | 默认部署位置，实际安装待确认 |
 
-WMaxCDCL S6、UWrMaxSAT 竞赛入口在 DiverseSAT 的适配不能视为 NLIP 已完成。本手册记录这两项待办；切换前完成入口适配、版本说明更新及小例验解，随后使用同一版本运行整批实验。
+正式模式使用上述独立程序。`run_EXACT-W_wmaxcdclS6` 和 UWrMaxSAT 的 `run_EXACT-W` 竞赛脚本不作为本配置的默认入口；不能将其路径代入后继续标记为同一求解模式。符合版本要求的已有独立程序直接复用，仅修改配置区路径。Ubuntu已验证配置参数和小例，MatriCS部署状态由操作者确认。
 
 ### 4. 资源与并发
 
@@ -94,7 +110,7 @@ NLIP 与 DiverseSAT 若使用同一 MatriCS 账户，按账户总额度调度。
 
 ### 1. 实验前确认
 
-**按既定方案部署，只需编辑 `02_jobs/submit_shell.sh` 开头的配置区。** 软件和环境先准备好，再填写实际路径；配置生成工具不会安装软件。上节列出的两个竞赛入口适配由代码维护者完成，不能靠修改路径配置代替。
+**按既定方案部署，只需编辑 `02_jobs/submit_shell.sh` 开头的配置区。** 软件和环境先准备好，再填写实际路径；配置生成工具不会安装软件。使用上节规定的独立程序与固定模式，不需要采用竞赛启动脚本。
 
 **更新仓库**
 
@@ -129,7 +145,7 @@ SCIP 10.1.0 安装应包含头文件和共享库，PySCIPOpt 实际加载的 SCI
 | `NLIP_SOFTWARE` | 新安装根目录 `/users/scherif/ComputeSpace/solvers`；已有程序可保留在 `/scratch/jzhang/SATSolvers/` 等实际位置 |
 | `NLIP_CADICAL` | 已填学长提供的 CaDiCaL 路径，现场核对即可 |
 | `NLIP_MAXHS`、`NLIP_EVALMAXRES`、`NLIP_EVALMAXRES_HELPER` | **确认并填写实际程序路径**；模板中的 `bin/` 路径只是默认安装位置 |
-| `NLIP_WMAXCDCL`、`NLIP_UWRMAXSAT` | 已填学长提供的竞赛入口；NLIP 调用适配与模式记录更新仍待完成，完成后再试跑 |
+| `NLIP_WMAXCDCL`、`NLIP_UWRMAXSAT` | WMaxCDCL已填学长提供的独立程序；UWrMaxSAT填独立uwrmaxsat实际位置，不填竞赛启动脚本 |
 | `SCIP_ROOT` | SCIP 10.1.0 实际安装根目录，脚本自动选择 `lib/` 或 `lib64/` |
 | `GRB_LICENSE_FILE` | 文件授权时填写；已有站点授权则沿用 |
 | 资源变量 | 核对第一部分默认值，变更后重新生成尚未提交的作业计划 |
@@ -492,7 +508,7 @@ bash 02_jobs/submit_all.sh
 
 默认每实例求解 60 秒、验解 10 秒、外围 80 秒，内存 16 GiB，实际并发 2；申请完整的 60 CPU / 970G 独占节点用于核对正式资源。试跑参数在脚本配置区的第 6 节。结果为 `TEST PASSED` 才进入正式运行；`TEST FAILED` 会给出原因和日志位置。超时也会判失败，需要查看原因，不能当作已完成验收。
 
-试跑结果保存在 `02_jobs/results/pilot/批次时间/`，不会混入论文正式结果。当前两个竞赛启动入口的适配仍是试跑前的待办，目录整理没有改变这个状态。
+试跑结果保存在 `02_jobs/results/pilot/批次时间/`，不会混入论文正式结果。试跑前确认独立程序的位置、版本和商业求解器授权。
 
 ### 3. 正式实验
 

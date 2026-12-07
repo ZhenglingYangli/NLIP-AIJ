@@ -168,10 +168,10 @@ bash /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export/run_wmaxcdcl.sh "$1"
 ```text
 Python   /users/scherif/ComputeSpace/solvers/nlip-python311/bin/python
 WMaxCDCL /scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static
-参数      -verb=0
+参数      -verb=0 -rnd-seed=91648253
 ```
 
-这里使用独立 `wmaxcdcl_static`，不是 `run_EXACT-W_wmaxcdclS6` 竞赛启动脚本。独立求解入口不自动加载 `02_jobs/submit_shell.sh` 的后端配置。
+这里使用独立 `wmaxcdcl_static`，不是 `run_EXACT-W_wmaxcdclS6` 竞赛启动脚本。独立求解入口不自动执行 `02_jobs/submit_shell.sh`，但与它共用 `02_jobs/config.json` 中的后端参数、版本和种子口径。
 
 程序自动读取转换时间，扣除后再启动求解器；转换失败或预算耗尽时不启动求解。求解成功后检查导出公式与原问题，随后打印兼容格式。例如转换120秒、求解800秒、验解0.2秒时输出如下。
 
@@ -188,14 +188,14 @@ c Total time : 920s
 
 结果默认保存在该公式同目录的 `solve-WMAXCDCL/` 中，包含实际命令、原求解器输出、状态、精确时间及原问题验解结果。已有结果不会覆盖。需要新重复时，直接调用Python入口并用 `--output` 指定新目录。
 
-其他后端使用同一个Python入口。下面是CaDiCaL示例；四个MaxSAT后端分别使用 `MAXHS`、`WMAXCDCL`、`UWRMAXSAT`、`EVALMAXRES` 标签，并在 `--command` 后传入已确认的可执行文件与完整参数，程序最后追加公式路径。
+其他后端使用同一个Python入口。下面是CaDiCaL示例；四个MaxSAT后端分别使用 `MAXHS`、`WMAXCDCL`、`UWRMAXSAT`、`EVALMAXRES` 标签。`--executable` 只替换程序位置，参数从统一配置读取，最后自动追加公式路径。EvalMaxRes的nuwls默认取同一目录，异地安装时通过 `NLIP_EVALMAXRES_HELPER` 指定。
 
 ```bash
 /users/scherif/ComputeSpace/solvers/nlip-python311/bin/python \
   /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export/solve_instance.py \
   /实际批次/任务目录/formula.cnf \
   --solver CADICAL \
-  --command /scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical
+  --executable /scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical
 ```
 
 外层测试程序继续负责并发、绑核和最终强制终止。建议外层硬上限为4000秒，内部仍限制转换加求解3600秒，原问题验解另给120秒。外层应以 `c Status` 或结果JSON判断TIMEOUT/OOM/INVALID等状态，不能只看进程退出。

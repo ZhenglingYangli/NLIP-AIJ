@@ -36,27 +36,13 @@ def main():
         config['solver_paths'][key] = select('NLIP_' + key, [os.environ.get('NLIP_' + key),
             ROOT / config['solver_paths'][key] if config['solver_paths'].get(key) else None,
             software / 'bin' / name], True)
-    arguments = config.setdefault('external_solver_args', {})
-    arguments.setdefault('MAXHS', ['-optimizer=scip', '-optimizer-threads=1', '-no-lp-harden-reduced'])
-    if not any(option.startswith('-optimizer-threads=') for option in arguments['MAXHS']):
-        arguments['MAXHS'].append('-optimizer-threads=1')
-    arguments.setdefault('UWRMAXSAT', ['-no-bin', '-no-sat', '-no-par', '-maxpre-time=60',
-                                    '-scip-cpu=900', '-scip-cpu-add=400', '-m', '-bm'])
-    if 'EVALMAXRES' not in arguments:
-        helper = select('NLIP_EVALMAXRES_HELPER', [os.environ.get('NLIP_EVALMAXRES_HELPER'),
-            Path(config['solver_paths']['EVALMAXRES']).parent / 'nuwls',
-            software / 'bin/nuwls'], True)
-        arguments['EVALMAXRES'] = ['--noSaveCores', '--noSimplify', '--path_anytime_solver', helper]
-    # An explicit replacement helper must also update an existing site config.
-    if os.environ.get('NLIP_EVALMAXRES_HELPER') and 'EVALMAXRES' in arguments:
-        helper = select('NLIP_EVALMAXRES_HELPER', [os.environ['NLIP_EVALMAXRES_HELPER']], True)
-        options = arguments['EVALMAXRES']
-        flag = '--path_anytime_solver'
-        if flag in options:
-            index = options.index(flag)
-            options[index:index + 2] = [flag, helper]
-        else:
-            options.extend([flag, helper])
+    # Solver modes and seed policy come from the committed configuration.
+    arguments = config['external_solver_args']
+    helper = select('NLIP_EVALMAXRES_HELPER', [os.environ.get('NLIP_EVALMAXRES_HELPER'),
+        Path(config['solver_paths']['EVALMAXRES']).parent / 'nuwls', software / 'bin/nuwls'], True)
+    options = arguments['EVALMAXRES']
+    index = options.index('--path_anytime_solver')
+    options[index + 1] = helper
     defaults = json.loads((ROOT / 'config.json').read_text())['solver_metadata']
     metadata = config.setdefault('solver_metadata', {})
     for backend, info in defaults.items():

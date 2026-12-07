@@ -52,7 +52,7 @@ Raw logs, generated configuration, submission plans, local environments and raw 
 
 ## Deployment status
 
-The supplied MatriCS CaDiCaL path is filled in the shell configuration block. The supplied WMaxCDCL S6 and UWrMaxSAT competition launchers still require interface/mode adaptation before a MatriCS pilot; changing the directory layout does not complete that work. MaxHS and EvalMaxRes paths and a full Gurobi license must also be confirmed. Shared data paths are filled using the confirmed MatriCS layout. This layout change preserves the current solver modes and does not claim a completed cluster run.
+MatriCS defaults use the supplied standalone WMaxCDCL and CaDiCaL paths. UWrMaxSAT, MaxHS, EvalMaxRes/nuwls and the commercial baseline licenses still need on-site confirmation. Competition wrapper scripts are not substitutes for these fixed standalone modes. External arguments and seed policies are centralized in `02_jobs/config.json`; the site generator and exported-formula solver consume the same settings. WMaxCDCL explicitly uses its source default `-rnd-seed=91648253`. This release does not claim that every backend exposes a seed override or is deterministic across repeated executions.
 
 ## Integer linear programming baseline
 

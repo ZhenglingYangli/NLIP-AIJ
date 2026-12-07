@@ -65,7 +65,7 @@ AES 检查申请一个 `bigmem-amd` 独占节点、18个核、290G内存，每�
 
 例如转换用时 120 秒，求解可用 3,480 秒。若求解实际用时 800 秒，该方法的总时间为 920 秒。同一公式交给四个后端时，四条结果都计入完整的 120 秒转换时间，不将它平均分摊。
 
-单实例求解入口直接读取既有公式，不重新编码。支持四个外部MaxSAT后端及CaDiCaL，调用参数由操作者显式传入。默认在任务目录的 `solve-SOLVER/` 中保存实际命令、`solver.log`、监督日志和独立 `result.json`，不会覆盖转换记录。同一后端重新运行必须用 `--output` 指定新的结果目录。
+单实例求解入口直接读取既有公式，不重新编码。支持四个外部MaxSAT后端及CaDiCaL，默认读取仓库 `02_jobs/config.json` 的固定参数、版本和种子口径。`--executable` 只替换程序位置，保留参数；`--command` 仅用于显式自定义调用，结果会标记 `custom_command=true`，不能当作标准配置混入统计。默认在任务目录的 `solve-SOLVER/` 中保存实际命令、`solver.log`、监督日志和独立 `result.json`，不会覆盖转换记录。同一后端重新运行必须用 `--output` 指定新的结果目录。
 
 `result.json` 保存精确的 `encode_wall_seconds`、`solve_wall_seconds`、`verify_wall_seconds` 和 `total_wall_seconds`。总时间等于转换加求解，验解单列。求解时间包含单实例入口初始化、子进程启动和求解器读取公式。打印的 `c Total time : Ns` 为总时间的整数部分，用于兼容外层脚本；小实例可能显示0秒，论文汇总使用JSON中的精确值。
 
