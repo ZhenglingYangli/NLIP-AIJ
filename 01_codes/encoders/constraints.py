@@ -4,8 +4,7 @@ from typing import Dict, Any, List, Tuple
 from pysat.formula import WCNF, IDPool
 from pysat.pb import PBEnc
 
-from .onehot import encode_polynomial_oh, _check_deadline
-from .unary import encode_polynomial_una
+from .indicators import constraint_indicators, _check_deadline
 from .binary import encode_polynomial_bin
 
 
@@ -217,19 +216,16 @@ def encode_constraint(
         return _encode_pb_constraint(pb_lits, pb_weights, rhs, rel, vpool, hard_clauses,
                                      force_adder=False, deadline=deadline)
 
-    z_prefix = f"z_{encoding.lower()}_constr{constr_idx}"
+    if encoding in ('OH', 'UNA'):
+        pb_lits, pb_weights, hard_clauses = constraint_indicators(
+            terms, problem, name2idx, vpool, encoding, lb_map, deadline
+        )
+        # Keep the existing exact-adder policy for wide indicator sums.
+        return _encode_pb_constraint(pb_lits, pb_weights, rhs, rel, vpool, hard_clauses,
+                                     force_adder=len(pb_lits) > 10, deadline=deadline)
 
-    if encoding == 'OH':
-        z_mapping, hard_clauses, _ = encode_polynomial_oh(
-            terms, problem, name2idx, vpool, z_prefix, lb_map,
-            deadline=deadline
-        )
-    elif encoding == 'UNA':
-        z_mapping, hard_clauses, _ = encode_polynomial_una(
-            terms, problem, name2idx, vpool, z_prefix, lb_map,
-            deadline=deadline
-        )
-    elif encoding == 'BIN' and use_decomp:
+    z_prefix = f"z_{encoding.lower()}_constr{constr_idx}"
+    if encoding == 'BIN' and use_decomp:
         z_mapping, hard_clauses = _encode_polynomial_bin_mixed_decomp(
             terms, problem, name2idx, vpool, z_prefix, lb_map,
             and_cache=and_cache,
@@ -256,14 +252,9 @@ def encode_constraint(
             pb_lits.append(z_var)
             pb_weights.append(val)
 
-
-    # OH/UNA expand a single product into many weighted indicators. The
-    # default PB backend can generate over a million clauses for just 110
-    # indicators. Use the exact adder above the existing small-PB cutoff.
-    wide_indicators = encoding in ('OH', 'UNA') and len(pb_lits) > 10
     del z_mapping
     return _encode_pb_constraint(pb_lits, pb_weights, rhs, rel, vpool, hard_clauses,
-                                 force_adder=wide_indicators, deadline=deadline)
+                                 deadline=deadline)
 
 
 def _encode_pb_constraint(

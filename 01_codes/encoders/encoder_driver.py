@@ -2,7 +2,7 @@
 
 from pysat.formula import WCNF, IDPool
 from pysat.card import CardEnc
-from .onehot import _check_deadline
+from .indicators import _check_deadline
 
 
 class EncodingDriverError(Exception):
@@ -184,13 +184,9 @@ def encode_objective(problem, encoding, name2idx, vpool, cfg=None):
     )
     decomp_threshold = getattr(cfg, 'decomp_threshold', 3) if cfg else 3
 
-    if effective_encoding == 'OH':
-        from .onehot import encode_objective_oh
-        return encode_objective_oh(problem, name2idx, vpool, lb_map=lb_map, deadline=deadline)
-
-    elif effective_encoding == 'UNA':
-        from .unary import encode_objective_una
-        return encode_objective_una(problem, name2idx, vpool, lb_map=lb_map, deadline=deadline)
+    if effective_encoding in ('OH', 'UNA'):
+        from .indicators import indicator_objective
+        return indicator_objective(problem, name2idx, vpool, encoding, lb_map, deadline)
 
     elif effective_encoding == 'BIN':
         if use_decomp:

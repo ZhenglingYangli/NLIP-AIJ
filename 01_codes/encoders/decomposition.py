@@ -2,7 +2,7 @@
 
 from typing import Dict, Any, List, Tuple, Optional
 from pysat.formula import IDPool
-from .onehot import _check_deadline
+from .indicators import _check_deadline
 
 
 def _fa_clauses(a: int, b: int, cin: int, vpool: IDPool, prefix: str

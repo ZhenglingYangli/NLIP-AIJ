@@ -12,7 +12,7 @@ if hasattr(sys, 'set_int_max_str_digits'):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from solver.solve import build_and_solve, build_wcnf, EncodingTimeoutError, _write_wcnf
-from encoders.onehot import _EncodingTimeout
+from encoders.indicators import _EncodingTimeout
 from solver.config import EncodingConfig, MAINLINE_SOLVER, mainline_config
 from tools.verify import verify_solution, format_verification_report
 

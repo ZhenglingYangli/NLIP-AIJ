@@ -3,7 +3,7 @@
 import itertools
 from typing import Dict, Any, List, Tuple
 from pysat.formula import WCNF, IDPool
-from .onehot import _check_deadline
+from .indicators import _check_deadline
 
 
 def encode_term_bin(
