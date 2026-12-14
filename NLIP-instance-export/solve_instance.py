@@ -163,7 +163,16 @@ def main():
                    custom_command=custom_command)
     result = dict(status=encoded['status'], verified=False, solve_wall_seconds=0.0, verify_wall_seconds=0.0)
     remaining = max(0.0, budget - encoding)
-    if encoded['status'] == 'ENCODED' and remaining > 0:
+    issue = None
+    if encoded['status'] == 'ENCODED' and job['task'] == 'optimization':
+        # Read the actual legacy header, including exports from older batches.
+        from solver.config import external_weight_issue
+        with (folder / Path(encoded['formula']).name).open() as stream:
+            header = next(line for line in stream if line.startswith('p wcnf '))
+        issue = external_weight_issue(int(header.split()[4]), args.solver)
+    if issue:
+        result.update(status='UNSUPPORTED', error=issue)
+    elif encoded['status'] == 'ENCODED' and remaining > 0:
         from internal.supervisor import supervise
         formula = folder / Path(encoded['formula']).name
         recovery = folder / Path(encoded['recovery']).name

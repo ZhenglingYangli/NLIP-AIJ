@@ -153,6 +153,8 @@ def main():
                       'maxsat_cost':raw['maxsat_cost'] if raw.get('maxsat_cost',-1)>=0 else None, 'top_weight':raw.get('top_weight'),
                       'total_soft_weight':raw.get('total_soft_weight'),
                       'formula': {k: raw[k] for k in ['num_variables', 'num_hard_clauses', 'num_soft_clauses']}}
+            if raw.get('error'):
+                result['error'] = raw['error']
     if result['status'] in ('SAT', 'OPTIMAL', 'FEASIBLE') and not result['verified']:
         result.update(status='INVALID', error='successful status without completed original-problem verification')
     expected = job.get('smoke_expected')

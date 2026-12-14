@@ -10,7 +10,7 @@ from functools import reduce
 from pysat.formula import WCNF, IDPool
 from pysat.examples.rc2 import RC2
 from encoders.encoder_driver import encode_objective, add_domain_constraints, encode_constraints
-from .config import EncodingConfig
+from .config import EncodingConfig, external_weight_issue
 from tools.preprocessing import preprocess_problem, EncodingTimeoutError
 from fractions import Fraction
 from tools.verify import verify_solution
@@ -31,21 +31,19 @@ def _preprocess_wcnf(wcnf, cfg=None):
             units.add(clause[0])
 
     if units:
-        new_hard = []
+        # Compact in place. Keep units and empty clauses, including
+        # contradictions created when all literals of a clause are false.
+        keep = 0
         for clause in wcnf.hard:
             _check_encoding_deadline(cfg, "unit propagation")
-            if not clause:
-                # Preserve an existing contradiction.  Dropping this clause
-                # would turn an UNSAT hard formula into a satisfiable one.
-                new_hard.append(clause)
-                continue
-            if any(lit in units for lit in clause):
-                if len(clause) == 1:
-                    new_hard.append(clause)
-                continue
-            new_clause = [lit for lit in clause if -lit not in units]
-            new_hard.append(new_clause)
-        wcnf.hard = new_hard
+            if len(clause) > 1:
+                if any(lit in units for lit in clause):
+                    continue
+                if any(-lit in units for lit in clause):
+                    clause = [lit for lit in clause if -lit not in units]
+            wcnf.hard[keep] = clause
+            keep += 1
+        del wcnf.hard[keep:]
 
     # Index only strictly shorter clauses. Bound candidate comparisons by
     # input size so a shared literal cannot cause a quadratic scan.
@@ -155,7 +153,11 @@ def build_wcnf(problem, encoding, cfg, collect_timings=False):
     # 2. Problem constraints
     t2 = time.time()
     wcnf_cons = encode_constraints(problem, encoding, name2idx, vpool, cfg)
-    wcnf.extend(wcnf_cons.hard)
+    # The component formula owns its clauses. Transfer references without
+    # allocating another list for every clause.
+    wcnf.hard.extend(wcnf_cons.hard)
+    wcnf.nv = max(wcnf.nv, wcnf_cons.nv)
+    wcnf_cons.hard = []
     if collect_timings:
         timings['problem_constraints'] = time.time() - t2
     _check_encoding_deadline(cfg, "problem constraints")
@@ -163,8 +165,10 @@ def build_wcnf(problem, encoding, cfg, collect_timings=False):
     # 3. Objective function
     t3 = time.time()
     wcnf_obj = encode_objective(problem, encoding, name2idx, vpool, cfg)
-    wcnf.extend(wcnf_obj.hard)
-    wcnf.extend(wcnf_obj.soft, wcnf_obj.wght)
+    wcnf.hard.extend(wcnf_obj.hard)
+    wcnf.nv = max(wcnf.nv, wcnf_obj.nv)
+    wcnf_obj.hard = []
+    wcnf.soft, wcnf.wght = wcnf_obj.soft, wcnf_obj.wght
     _obj_elapsed = time.time() - t3
     if collect_timings:
         timings['objective_encoding'] = _obj_elapsed
@@ -278,12 +282,16 @@ def solve_rc2(wcnf, phases=None, timeout=0):
 
 def solve_external(wcnf, workdir, solver_path, timeout=0, greedy_cost=None, *, backend=None, solver_args=None):
     deadline = time.monotonic() + timeout if timeout and timeout > 0 else None
+    backend = backend or ('MAXHS' if os.path.basename(solver_path).lower().startswith('maxhs') else None)
+    issue = external_weight_issue(wcnf.topw, backend)
+    if issue:
+        wcnf._weight_issue = issue
+        return -1, None, 'UNSUPPORTED'
     with tempfile.NamedTemporaryFile(suffix='.wcnf', dir=workdir, delete=False) as f:
         wcnf_path = f.name
     try:
         _write_wcnf(wcnf, wcnf_path)
         cmd = [solver_path]
-        backend = backend or ('MAXHS' if os.path.basename(solver_path).lower().startswith('maxhs') else None)
         if backend == 'MAXHS':
             cmd.extend(['-printSoln', '-printSoln-old-format'])
         if backend == 'UWRMAXSAT' and '-m' not in (solver_args or []):
@@ -438,6 +446,8 @@ def build_and_solve(problem, encoding, cfg, solver='RC2', collect_timings=True, 
         'decomposition_effective': getattr(vpool, '_multiplication_count', 0) > 0
     }
 
+    if hasattr(wcnf, '_weight_issue'):
+        result['error'] = wcnf._weight_issue
     result['external_command'] = getattr(wcnf, '_external_command', None)
     result['encoding_stats'] = wcnf._encoding_stats
 

@@ -16,7 +16,7 @@ def solve_cnf(clauses, backend='CADICAL', executable=None):
     from pysat.formula import CNF
     with tempfile.TemporaryDirectory(prefix='nlip-cadical-') as directory:
         formula = Path(directory) / 'input.cnf'
-        CNF(from_clauses=clauses).to_file(str(formula))
+        CNF(from_clauses=clauses, by_ref=True).to_file(str(formula))
         command = [str(executable), str(formula)]
         process = subprocess.run(command, capture_output=True, text=True)
     status = None

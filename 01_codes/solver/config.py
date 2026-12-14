@@ -6,6 +6,15 @@ from pathlib import Path
 _SOLVER_DIR = str(Path(os.environ.get("NLIP_SOFTWARE",
     "/users/scherif/ComputeSpace/solvers")) / "bin")
 
+def external_weight_issue(top, backend):
+    """Conservative exact-integer limits for the configured legacy WCNF route."""
+    if top >= 1 << 63:
+        return 'legacy WCNF top exceeds signed 64-bit range'
+    if backend == 'MAXHS' and top - 1 > 1 << 53:
+        return 'MaxHS/SCIP cannot guarantee exact double sums above 2^53'
+    return None
+
+
 @dataclass
 class EncodingConfig:
     """Configuration for the NLIPSat encoding and solving pipeline.

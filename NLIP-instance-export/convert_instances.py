@@ -134,7 +134,7 @@ def worker(path):
         # Use the same writer as the original CaDiCaL interface, including
         # variable-count headers and empty-clause formatting.
         from pysat.formula import CNF
-        CNF(from_clauses=formula.hard).to_file(str(temporary))
+        CNF(from_clauses=formula.hard, by_ref=True).to_file(str(temporary))
     else:
         _write_wcnf(formula, str(temporary))
     # Save only recovery data, without a second copy of the CNF clauses.
@@ -155,7 +155,10 @@ def worker(path):
         pickle.dump(recovery, out, protocol=pickle.HIGHEST_PROTOCOL)
     temporary.replace(path.parent / filename)
     (path.parent / 'recovery.pkl.tmp').replace(path.parent / 'recovery.pkl')
-    result = dict(status='ENCODED', formula=filename, recovery='recovery.pkl',
+    from solver.config import external_weight_issue
+    blocked = {s: why for s in ('MAXHS', 'WMAXCDCL', 'UWRMAXSAT', 'EVALMAXRES')
+               if (why := external_weight_issue(formula.topw, s))}
+    result = dict(status='ENCODED', unsupported_backends=blocked, formula=filename, recovery='recovery.pkl',
                   variables=formula.nv, hard=len(formula.hard), soft=len(formula.soft),
                   bytes=(path.parent / filename).stat().st_size,
                   encoding_stats=formula._encoding_stats, timings=timings)
@@ -165,7 +168,7 @@ def worker(path):
 def summarize(batch):
     plan = json.loads((batch / 'plan.json').read_text())
     fields = ['id','family','variant','input','status','encode_wall_seconds','budget_seconds',
-              'peak_tree_rss_bytes','host','cpu','formula','recovery','variables','hard','soft','bytes','error']
+              'peak_tree_rss_bytes','host','cpu','formula','recovery','variables','hard','soft','bytes','unsupported_backends','error']
     statuses = Counter()
     with (batch / 'encoding_results.csv').open('w', newline='', encoding='utf-8') as out:
         writer = csv.DictWriter(out, fieldnames=fields, extrasaction='ignore')

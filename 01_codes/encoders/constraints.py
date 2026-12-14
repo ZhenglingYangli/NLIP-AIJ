@@ -257,8 +257,13 @@ def encode_constraint(
             pb_weights.append(val)
 
 
+    # OH/UNA expand a single product into many weighted indicators. The
+    # default PB backend can generate over a million clauses for just 110
+    # indicators. Use the exact adder above the existing small-PB cutoff.
+    wide_indicators = encoding in ('OH', 'UNA') and len(pb_lits) > 10
+    del z_mapping
     return _encode_pb_constraint(pb_lits, pb_weights, rhs, rel, vpool, hard_clauses,
-                                 deadline=deadline)
+                                 force_adder=wide_indicators, deadline=deadline)
 
 
 def _encode_pb_constraint(
@@ -466,15 +471,8 @@ def _encode_pb_adder_leq(
     num_bits = max(1, max_sum.bit_length())
     clauses = []
 
-    def make_bit_repr(lit, weight):
-        bits = []
-        for b in range(num_bits):
-            if (weight >> b) & 1:
-                bits.append(lit)
-            else:
-                bits.append(None)
-        return bits
-
+    # Internal gates are fresh and never decoded. Keep only the domain
+    # literals in the recovery map, not a name for every adder wire.
     def full_adder(a, b, cin, vpool):
         cls = []
         inputs = [x for x in [a, b, cin] if x is not None]
@@ -484,8 +482,8 @@ def _encode_pb_adder_leq(
         if len(inputs) == 1:
             return inputs[0], None, []
         if len(inputs) == 2:
-            s = vpool.id(f'_fa_s_{vpool.top}')
-            c = vpool.id(f'_fa_c_{vpool.top}')
+            s = vpool.id()
+            c = vpool.id()
             x, y = inputs
             # s = x XOR y
             cls.append([-x, -y, -s])
@@ -499,8 +497,8 @@ def _encode_pb_adder_leq(
             return s, c, cls
 
         x, y, z = a, b, cin
-        s = vpool.id(f'_fa_s_{vpool.top}')
-        c = vpool.id(f'_fa_c_{vpool.top}')
+        s = vpool.id()
+        c = vpool.id()
         # s = x XOR y XOR z
         cls.append([x, y, z, -s])
         cls.append([x, -y, -z, -s])
@@ -520,7 +518,7 @@ def _encode_pb_adder_leq(
         return s, c, cls
 
     # Create bit representations for each weighted literal
-    bit_columns = [[] for _ in range(num_bits + n)]
+    bit_columns = [[] for _ in range(num_bits)]
 
     for i, (lit, w) in enumerate(zip(lits, weights)):
         _check_deadline(deadline)
@@ -529,7 +527,6 @@ def _encode_pb_adder_leq(
                 bit_columns[b].append(lit)
 
     # Reduce columns using 3:2 compressors (Wallace tree)
-    result_bits = [None] * (num_bits + n)
     max_iters = n * 2
 
     for iteration in range(max_iters):
@@ -635,7 +632,7 @@ def _encode_pb_adder_leq(
                 if active is None:
                     active = s_lit  # active = sum_b (if sum_b=1, still equal; if 0, lt)
                 else:
-                    new_active = vpool.id(f'_cmp_a_{vpool.top}_{b}')
+                    new_active = vpool.id()
                     # new_active = active AND sum_b
                     clauses.append([-new_active, active])
                     clauses.append([-new_active, s_lit])

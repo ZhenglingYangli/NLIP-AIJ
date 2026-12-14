@@ -32,6 +32,7 @@
       "directory": "qplib_fully_passed",
       "extension": ".qplib",
       "manifest": "qplib_list.txt",
+      "encoding_options": {"preprocess_scale_limit": 1000000000000000000000000},
       "smoke_file": "cross.qplib",
       "smoke_expected": {
         "status": "OPTIMAL",

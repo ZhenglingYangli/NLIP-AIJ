@@ -63,9 +63,9 @@ def encode_constraints(problem, encoding, name2idx, vpool, cfg=None):
 
     w = WCNF()
     w._decomposition_stats = decomposition_stats
-    for clause in clauses:
-        w.append(clause)
-
+    # The encoder owns this list; WCNF.append would copy each clause.
+    w.hard = clauses
+    w.nv = max((abs(lit) for clause in clauses for lit in clause), default=0)
     return w
 
 
