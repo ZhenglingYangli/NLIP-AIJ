@@ -69,9 +69,9 @@ if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 plan="$JOBS/submit_all.sh"
 rm -f -- "$plan"
 mode=${1:-pilot}
-case "$mode" in pilot|main|decomposition) ;; *) echo '用法：bash 02_jobs/submit_shell.sh [pilot|main|decomposition]' >&2; exit 2;; esac
+case "$mode" in pilot|main|decomposition|optimized) ;; *) echo '用法：bash 02_jobs/submit_shell.sh [pilot|main|decomposition|optimized]' >&2; exit 2;; esac
 cd "$ROOT"
-"$AIJ_PYTHON" "$JOBS/tools/configure_cluster.py"
+"$AIJ_PYTHON" "$JOBS/tools/configure_cluster.py" "$mode"
 batch="$JOBS/results/$mode/$(date +%Y%m%d-%H%M%S-%N)"
 mkdir -p "$batch" "$JOBS/slurm-logs"
 cp "$JOBS/config.cluster.json" "$batch/config.json"

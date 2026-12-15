@@ -2,7 +2,6 @@
 
 from typing import Dict, Any, List, Tuple, Optional
 from pysat.formula import IDPool
-from .indicators import _check_deadline
 
 
 def _fa_clauses(a: int, b: int, cin: int, vpool: IDPool, prefix: str
@@ -18,6 +17,7 @@ def _fa_clauses(a: int, b: int, cin: int, vpool: IDPool, prefix: str
     ]
     return s, c, cls
 
+
 def _ha_clauses(a: int, b: int, vpool: IDPool, prefix: str
                 ) -> Tuple[int, int, List[List[int]]]:
     """Half adder: (sum, carry, clauses).  sum = a XOR b, carry = a AND b."""
@@ -29,6 +29,7 @@ def _ha_clauses(a: int, b: int, vpool: IDPool, prefix: str
     ]
     return s, c, cls
 
+
 def mul(
     a_bits: List[int],
     b_bits: List[int],
@@ -36,13 +37,8 @@ def mul(
     prefix: str,
     ub_a: int,
     ub_b: int,
-    sense: int = 0,
-    deadline: float = 0.0
+    sense: int = 0
 ) -> Tuple[List[int], List[List[int]]]:
-    _check_deadline(deadline)
-    if sense not in (-1, 0, 1):
-        raise ValueError(f'unsupported multiplication sense: {sense}')
-    vpool._multiplication_count = getattr(vpool, '_multiplication_count', 0) + 1
     num_bits_a = len(a_bits)
     num_bits_b = len(b_bits)
 
@@ -53,9 +49,7 @@ def mul(
     columns: List[List[int]] = [[] for _ in range(max_col + 2)]
 
     for r_a in range(num_bits_a):
-        _check_deadline(deadline)
         for r_b in range(num_bits_b):
-            _check_deadline(deadline)
             z = vpool.id(f'{prefix}_z_{r_a}_{r_b}')
             if sense == 0:
                 hard_clauses.append([-z, a_bits[r_a]])
@@ -68,19 +62,17 @@ def mul(
                 hard_clauses.append([z, -a_bits[r_a], -b_bits[r_b]])
             columns[r_a + r_b].append(z)
 
-    # Compress partial-product columns with full and half adders.
+    # Mul-2: Wallace-tree reduction of partial-product columns into result bits.
+    # Much cheaper than PBEnc.equals (BDD), producing O(n_a * n_b) adder clauses.
     ub_product = ub_a * ub_b
     num_bits_y = max(1, ub_product.bit_length())
 
     while len(columns) < num_bits_y:
-        _check_deadline(deadline)
         columns.append([])
 
     fa_cnt = 0
     for col in range(len(columns)):
-        _check_deadline(deadline)
         while len(columns[col]) >= 3:
-            _check_deadline(deadline)
             a, b, cin = columns[col].pop(), columns[col].pop(), columns[col].pop()
             s, cout, cls = _fa_clauses(a, b, cin, vpool, f'{prefix}_fa{col}_{fa_cnt}')
             fa_cnt += 1
@@ -102,7 +94,6 @@ def mul(
 
     y_bits: List[int] = []
     for col in range(num_bits_y):
-        _check_deadline(deadline)
         if col < len(columns) and columns[col]:
             y_bits.append(columns[col][0])
         else:
@@ -112,9 +103,7 @@ def mul(
 
     # Overflow bits beyond num_bits_y must be zero (ub constraint)
     for col in range(num_bits_y, len(columns)):
-        _check_deadline(deadline)
         for lit in columns[col]:
-            _check_deadline(deadline)
             hard_clauses.append([-lit])
 
     return y_bits, hard_clauses
@@ -161,17 +150,15 @@ def mul_cached(
     ub_a: int,
     ub_b: int,
     sense: int = 0,
-    cache: Optional[MulCache] = None,
-    deadline: float = 0.0
+    cache: Optional[MulCache] = None
 ) -> Tuple[List[int], List[List[int]], int]:
     if cache is not None:
         key = MulCache.make_key(a_bits, b_bits, sense)
         cached = cache.get(key)
         if cached is not None:
-            vpool._multiplication_cache_hits = getattr(vpool, '_multiplication_cache_hits', 0) + 1
             return cached[0], [], cached[1]  # Reuse bits, no new clauses
 
-    y_bits, hard_clauses = mul(a_bits, b_bits, vpool, prefix, ub_a, ub_b, sense, deadline=deadline)
+    y_bits, hard_clauses = mul(a_bits, b_bits, vpool, prefix, ub_a, ub_b, sense)
     ub_product = ub_a * ub_b
 
     if cache is not None:
@@ -185,8 +172,7 @@ def decompose_sequential(
     vpool: IDPool,
     prefix: str,
     sense: int = 0,
-    cache: Optional[MulCache] = None,
-    deadline: float = 0.0
+    cache: Optional[MulCache] = None
 ) -> Tuple[List[int], List[List[int]], int]:
     if len(omega) == 0:
         return [], [], 1
@@ -201,7 +187,7 @@ def decompose_sequential(
     _, _, ub2, bits2 = omega[1]
 
     acc_bits, clauses, acc_ub = mul_cached(
-        bits1, bits2, vpool, f'{prefix}_mul_1_2', ub1, ub2, sense, cache, deadline=deadline
+        bits1, bits2, vpool, f'{prefix}_mul_1_2', ub1, ub2, sense, cache
     )
     hard_clauses.extend(clauses)
 
@@ -210,7 +196,7 @@ def decompose_sequential(
         acc_bits, clauses, acc_ub = mul_cached(
             acc_bits, bits_k, vpool,
             f'{prefix}_mul_1to{k}_and_{k+1}',
-            acc_ub, ub_k, sense, cache, deadline=deadline
+            acc_ub, ub_k, sense, cache
         )
         hard_clauses.extend(clauses)
 
@@ -221,8 +207,7 @@ def decompose_binary_tree(
     vpool: IDPool,
     prefix: str,
     sense: int = 0,
-    cache: Optional[MulCache] = None,
-    deadline: float = 0.0
+    cache: Optional[MulCache] = None
 ) -> Tuple[List[int], List[List[int]], int]:
     if len(omega) == 0:
         return [], [], 1
@@ -236,15 +221,15 @@ def decompose_binary_tree(
     right = omega[mid:]
 
     left_bits, left_clauses, left_ub = decompose_binary_tree(
-        left, vpool, f'{prefix}_L', sense, cache, deadline=deadline
+        left, vpool, f'{prefix}_L', sense, cache
     )
     right_bits, right_clauses, right_ub = decompose_binary_tree(
-        right, vpool, f'{prefix}_R', sense, cache, deadline=deadline
+        right, vpool, f'{prefix}_R', sense, cache
     )
 
     result_bits, mul_clauses, result_ub = mul_cached(
         left_bits, right_bits, vpool, f'{prefix}_mul',
-        left_ub, right_ub, sense, cache, deadline=deadline
+        left_ub, right_ub, sense, cache
     )
 
     all_clauses = left_clauses + right_clauses + mul_clauses
@@ -259,13 +244,9 @@ def encode_term_decomp(
     lb_map: Dict[str, int] = None,
     sense: int = 0,
     strategy: str = "sequential",
-    cache: Optional[MulCache] = None,
-    deadline: float = 0.0
+    cache: Optional[MulCache] = None
 ) -> Tuple[Dict[int, Tuple[int, int]], List[List[int]]]:
 
-    _check_deadline(deadline)
-    if strategy not in ('sequential', 'binary_tree'):
-        raise ValueError(f'unsupported decomposition strategy: {strategy}')
     term_vars = term.get('vars', {}) or {}
     c = int(term.get('c', 1))
 
@@ -290,11 +271,11 @@ def encode_term_decomp(
 
     if strategy == "binary_tree":
         result_bits, hard_clauses, _ = decompose_binary_tree(
-            omega, vpool, prefix, sense, cache, deadline=deadline
+            omega, vpool, prefix, sense, cache
         )
     else:
         result_bits, hard_clauses, _ = decompose_sequential(
-            omega, vpool, prefix, sense, cache, deadline=deadline
+            omega, vpool, prefix, sense, cache
         )
 
     z_mapping = {}

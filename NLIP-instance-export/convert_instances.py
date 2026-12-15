@@ -27,8 +27,14 @@ def write_json(path, value):
 
 
 def attach(repo):
-    sys.path.insert(0, str(Path(repo) / '02_jobs'))
-    sys.path.insert(0, str(Path(repo) / '01_codes'))
+    root = Path(repo).resolve()
+    if (root / '01_codes').is_dir():
+        code, jobs = root / '01_codes', root / '02_jobs'
+    else:
+        code, jobs = root / 'codes', root / 'jobs'
+        sys.path.insert(0, str(code / 'codes'))
+    sys.path[:0] = [str(code), str(jobs)]
+    return jobs
 
 
 def load_recovery(path):
@@ -42,10 +48,26 @@ def load_recovery(path):
     return recovery
 
 
+def recover_objective(formula, recovery, cost):
+    """Use the same cost map as the integrated solver on the original WCNF."""
+    from tools.arithmetic import cost_recovery
+    if sum(formula.wght) != recovery['total_soft_weight']:
+        raise ValueError('formula and recovery weights disagree')
+    formula._preprocess_meta = recovery['preprocess_meta']
+    formula._weight_gcd = recovery['weight_gcd']
+    formula._neg_soft_total = recovery['neg_soft_total']
+    alpha, beta = cost_recovery(formula)
+    return alpha * cost + beta
+
+
 def prepare(a):
-    attach(a.repo)
+    if a.profile == 'aes-check' and a.matrix == 'optimized':
+        raise ValueError('aes-check uses the original four encodings, not the optimized matrix')
+    jobs = attach(a.repo)
     from internal.experiment import load_config, make_jobs
-    config = load_config(a.repo / '02_jobs/config.json')
+    config = load_config(jobs / 'config.json')
+    if a.profile == 'aes-check' and 'aes' not in config['families']:
+        raise ValueError('aes-check requires a repository with the AES family configured')
     config['benchmark_root'] = str(a.benchmark.resolve())
     config['families']['diverse']['input_root'] = str(a.diverse.resolve())
     config['families']['mipo']['input_root'] = str(a.mipo.resolve())
@@ -60,6 +82,10 @@ def prepare(a):
             variant = method['encoding'].lower()
             if method.get('options', {}).get('use_decomposition'):
                 variant += '-d' if method['options'].get('decomp_shared', True) else '-d-unshared'
+            if matrix == 'optimized':
+                if not method.get('options', {}).get('excess_cost'):
+                    raise ValueError('optimized requires the matching NLIPSat core and job generator')
+                variant = 'optimized'
             identifier = '/'.join([job['family'], variant, Path(job['input']).stem])
             task = dict(id=identifier, family=job['family'], input=job['input'],
                         task=job['task'], encoding=method['encoding'], options=method.get('options', {}),
@@ -88,12 +114,17 @@ def prepare(a):
                '--mem=' + str(a.job_memory_gib) + 'G', '--time=' + f'{hours // 24}-{hours % 24:02d}:00:00',
                '--signal=B:TERM@60', '--output=' + str(batch / 'slurm-%j.log'),
                str(HERE / 'jobslurm.sh'), str(batch)]
+    revision_check = []
+    if plan['core_commit']:
+        revision_check = [f'[[ $(git -C {shlex.quote(plan["repo"])} rev-parse HEAD) == {plan["core_commit"]} ]]'
+                          ' || { echo "Encoder revision changed. Prepare a new plan." >&2; exit 1; }']
     script = '\n'.join(['#!/usr/bin/env bash', 'set -euo pipefail',
         'export EXPORT_ROOT=' + shlex.quote(str(HERE)),
         'export EXPORT_PYTHON=' + shlex.quote(sys.executable),
         'export ENV_COMMANDS=' + shlex.quote(a.env_commands),
         'if [[ -n $ENV_COMMANDS ]]; then eval "$ENV_COMMANDS"; fi',
         '[[ ! -f ' + shlex.quote(str(batch / 'job_id.txt')) + ' ]] || { echo "Batch already submitted" >&2; exit 1; }',
+        *revision_check,
         'job_id=$(' + shlex.join(command) + ')',
         'printf "%s\\n" "$job_id" > ' + shlex.quote(str(batch / 'job_id.txt')),
         'echo "Submitted $job_id"', ''])
@@ -111,7 +142,7 @@ def worker(path):
     psutil.Process().cpu_affinity([job['cpu']])
     from telemetry import enable, progress
     from nlipsat import load_problem
-    from solver.config import EncodingConfig
+    from solver.config import EncodingConfig, external_weight_issue
     from solver.solve import build_wcnf, _write_wcnf
     enable()
     progress('parse')
@@ -155,10 +186,12 @@ def worker(path):
         pickle.dump(recovery, out, protocol=pickle.HIGHEST_PROTOCOL)
     temporary.replace(path.parent / filename)
     (path.parent / 'recovery.pkl.tmp').replace(path.parent / 'recovery.pkl')
-    from solver.config import external_weight_issue
     blocked = {s: why for s in ('MAXHS', 'WMAXCDCL', 'UWRMAXSAT', 'EVALMAXRES')
                if (why := external_weight_issue(formula.topw, s))}
-    result = dict(status='ENCODED', unsupported_backends=blocked, formula=filename, recovery='recovery.pkl',
+    result = dict(status='ENCODED', formula=filename, recovery='recovery.pkl',
+                  top_weight=formula.topw if job['task'] == 'optimization' else None,
+                  unsupported_backends={} if cfg.harden_overflow else blocked,
+                  hardening_candidates=list(blocked) if cfg.harden_overflow else [],
                   variables=formula.nv, hard=len(formula.hard), soft=len(formula.soft),
                   bytes=(path.parent / filename).stat().st_size,
                   encoding_stats=formula._encoding_stats, timings=timings)
@@ -168,7 +201,8 @@ def worker(path):
 def summarize(batch):
     plan = json.loads((batch / 'plan.json').read_text())
     fields = ['id','family','variant','input','status','encode_wall_seconds','budget_seconds',
-              'peak_tree_rss_bytes','host','cpu','formula','recovery','variables','hard','soft','bytes','unsupported_backends','error']
+              'peak_tree_rss_bytes','host','cpu','formula','recovery','variables','hard','soft','bytes',
+              'top_weight','unsupported_backends','hardening_candidates','error']
     statuses = Counter()
     with (batch / 'encoding_results.csv').open('w', newline='', encoding='utf-8') as out:
         writer = csv.DictWriter(out, fieldnames=fields, extrasaction='ignore')
@@ -176,7 +210,11 @@ def summarize(batch):
         for task in plan['tasks']:
             path = batch / task['id'] / 'result.json'
             result = json.loads(path.read_text()) if path.exists() else {'status':'NOT_RUN'}
-            writer.writerow(dict(task, **result))
+            row = {**task, **result}
+            for key in ('unsupported_backends', 'hardening_candidates'):
+                if key in row:
+                    row[key] = json.dumps(row[key])
+            writer.writerow(row)
             statuses[result['status']] += 1
     summary = dict(profile=plan['profile'], planned=len(plan['tasks']), statuses=dict(statuses))
     write_json(batch / 'summary.json', summary)
@@ -190,8 +228,9 @@ def run(batch):
     from internal.supervisor import supervise
     from internal.runner import available_cpus
     cpus = available_cpus()
-    cpu_model = sorted({line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines()
-                        if line.startswith('model name')})
+    cpuinfo = Path('/proc/cpuinfo')
+    cpu_model = sorted({line.split(':', 1)[1].strip() for line in cpuinfo.read_text().splitlines()
+                        if line.startswith('model name')}) if cpuinfo.exists() else [platform.processor()]
     if plan['workers'] > len(cpus):
         raise ValueError('worker count exceeds allocated physical cores')
     if any((batch / task['id'] / 'result.json').exists() for task in plan['tasks']):
@@ -214,7 +253,8 @@ def run(batch):
         try:
             folder = batch / task['id']
             folder.mkdir(parents=True, exist_ok=True)
-            job = dict(task, repo=plan['repo'], cpu=cpu, deadline=time.time()+plan['seconds'])
+            job = dict(task, repo=plan['repo'], core_commit=plan.get('core_commit'),
+                       cpu=cpu, deadline=time.time()+plan['seconds'])
             write_json(folder / 'job.json', job)
             result = supervise([plan['python'], '-u', str(HERE / 'convert_instances.py'),
                                 'worker', str(folder / 'job.json')], folder, limits, stop)
@@ -253,7 +293,7 @@ def main():
         p.add_argument('--'+key, type=Path, required=True)
     p.add_argument('--profile', choices=['smoke','formal','aes-check'], default='smoke')
     p.add_argument('--families', nargs='+', help='only these configured families; default all')
-    p.add_argument('--matrix', choices=['main','decomposition','all'], default='all')
+    p.add_argument('--matrix', choices=['main','decomposition','all','optimized'], default='all')
     p.add_argument('--seconds', type=float, default=3600)
     p.add_argument('--memory-gib', type=float, default=16)
     p.add_argument('--workers', type=int, default=60)

@@ -2,7 +2,7 @@
 import os
 from fractions import Fraction
 from math import ceil, floor
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 
 def _strip_comment(line: str) -> str:

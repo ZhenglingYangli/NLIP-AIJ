@@ -1,57 +1,20 @@
 import argparse
-import json
-from fractions import Fraction
-import signal
 import time
 import sys
 import os
 
-if hasattr(sys, 'set_int_max_str_digits'):
-    sys.set_int_max_str_digits(0)
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_CODES_DIR = os.path.dirname(os.path.abspath(__file__))
+if _CODES_DIR not in sys.path:
+    sys.path.insert(0, _CODES_DIR)
 
 from solver.solve import build_and_solve, build_wcnf, EncodingTimeoutError, _write_wcnf
-from encoders.indicators import _EncodingTimeout
-from solver.config import EncodingConfig, MAINLINE_SOLVER, mainline_config
-from tools.verify import verify_solution, format_verification_report
-
-class _RunTimeout(TimeoutError):
-    pass
+from solver.config import EncodingConfig, MAINLINE_SOLVER, OPTIMIZED_SOLVER, mainline_config, optimized_config
+from tools.inputs import load_problem
+from tools.verify import format_verification_report
 
 
-_timeout_ctx = {"problem_name": "", "encoding": "", "solver": "", "t_start": 0}
-
-def load_json_problem(input_path):
-    # Fast diagnostics for common dataset issues before parsing JSON.
-    with open(input_path, 'r', encoding='utf-8') as f:
-        prefix = f.read(1024)
-        if not prefix.strip():
-            raise ValueError("input file is empty")
-        f.seek(0)
-        return json.load(f, parse_float=Fraction)
-
-def load_problem(input_path, k=None):
-    if input_path.endswith('.json'):
-        return load_json_problem(input_path)
-    elif input_path.endswith('.qplib'):
-        from tools.qplib_parser import parse_qplib_file
-        return parse_qplib_file(input_path)
-    elif input_path.endswith('.smt2'):
-        from tools.smt2_parser import parse_smt2_file
-        return parse_smt2_file(input_path)
-    elif input_path.endswith('.cnf'):
-        if k is not None and k >= 2:
-            from tools.diversesat_parser import parse_diversesat
-            return parse_diversesat(input_path, k=k)
-        from tools.cnf_parser import parse_cnf_file
-        return parse_cnf_file(input_path)
-    else:
-        try:
-            return load_json_problem(input_path)
-        except json.JSONDecodeError:
-            from tools.qplib_parser import parse_qplib_file
-            return parse_qplib_file(input_path)
+PRESETS = {"mainline": (mainline_config, MAINLINE_SOLVER),
+           "optimized": (optimized_config, OPTIMIZED_SOLVER)}
 
 
 def format_result(result, problem_name, time_read, time_total):
@@ -92,7 +55,7 @@ def print_verbose(result, problem):
     print("Solving Result Details")
     print("=" * 60)
 
-    print(f"\n Encoding Statistics:")
+    print("\n Encoding Statistics:")
     encoding_str = result['encoding']
     if result.get('use_decomposition'):
         encoding_str += " + Order Decomposition"
@@ -102,14 +65,14 @@ def print_verbose(result, problem):
     print(f"  Soft clauses: {result['num_soft_clauses']}")
     print(f"  Top weight: {result['top_weight']}")
 
-    print(f"\n Solving Result:")
+    print("\n Solving Result:")
     print(f"  Solver: {result['solver']}")
     print(f"  Objective value: {result['objective_value']}")
     print(f"  MaxSAT cost: {result['maxsat_cost']}")
     print(f"  Total soft weight: {result['total_soft_weight']}")
 
     if 'timings' in result:
-        print(f"\n Timing Statistics:")
+        print("\n Timing Statistics:")
         timings = result['timings']
         if 'preprocess' in timings:
             print(f"  Preprocessing: {timings['preprocess']*1000:.2f} ms")
@@ -127,7 +90,7 @@ def print_verbose(result, problem):
             print(f"  Total time: {timings['total']*1000:.2f} ms")
 
     if 'assignment' in result and result['assignment']:
-        print(f"\n Assignment:")
+        print("\n Assignment:")
         print(f"  (assignment vector length: {len(result['assignment'])})")
 
 
@@ -173,8 +136,8 @@ Solvers:
 
     parser.add_argument(
         "--preset",
-        choices=["mainline"],
-        help="mainline: complete BIN+D + RC2, exact shared multiplication"
+        choices=PRESETS,
+        help="mainline uses BIN+D with RC2, optimized uses bounds, intervals and excess cost with WMaxCDCL"
     )
 
     parser.add_argument(
@@ -256,7 +219,7 @@ Solvers:
         "--timeout",
         type=int,
         default=None,
-        help="timeout in seconds; prints TIMEOUT status and exits"
+        help="wall budget in seconds (use process supervision for strict in-process limits)"
     )
 
     parser.add_argument(
@@ -267,36 +230,65 @@ Solvers:
              "Only applies to .cnf inputs; triggers quadratic objective modeling."
     )
 
+    parser.add_argument('--scale-limit', type=int, metavar='N',
+                        help='set the exact integerization scale limit (default 1000000)')
+    parser.add_argument('--project-bounds', action='store_true',
+                        help='project polynomial bounds using constraints and a verified incumbent')
+    parser.add_argument('--interval-rows', action='store_true',
+                        help='encode small nonlinear inequalities as conditional intervals')
+    parser.add_argument('--excess-cost', action='store_true',
+                        help='charge only the excess above a lower bound on an equal-cost sum')
+    parser.add_argument('--merge-products', action='store_true',
+                        help='combine identical OH or UNA objective products before encoding')
+    parser.add_argument('--harden-overflow', action='store_true',
+                        help='try exact hardening only if external weights overflow (-o saves the original)')
     args = parser.parse_args(argv)
-    cfg = mainline_config() if args.preset == "mainline" else EncodingConfig()
-    if args.preset == "mainline":
+    factory, backend = PRESETS.get(args.preset, (EncodingConfig, MAINLINE_SOLVER))
+    cfg = factory()
+    if args.preset:
         # A named research configuration must not silently become another method.
         expected = {
             "encoding": cfg.encoding,
-            "solver": MAINLINE_SOLVER,
+            "solver": backend,
             "decomp_threshold": cfg.decomp_threshold,
             "decomp_strategy": cfg.decomp_strategy,
         }
         for name, value in expected.items():
             supplied = getattr(args, name)
             if supplied is not None and supplied != value:
-                parser.error(f"--preset mainline requires {name.replace('_', '-')}={value}")
+                parser.error(f"--preset {args.preset} requires {name.replace('_', '-')}={value}")
         for name in ("decomp_relaxed", "no_decomp_shared", "no_weight_gcd", "no_preprocess"):
             if getattr(args, name):
-                parser.error(f"--preset mainline conflicts with --{name.replace('_', '-')}")
+                parser.error(f"--preset {args.preset} conflicts with --{name.replace('_', '-')}")
+        for name in ("project_bounds", "interval_rows", "excess_cost", "harden_overflow"):
+            if getattr(args, name) and not getattr(cfg, name):
+                parser.error(f"--preset {args.preset} conflicts with --{name.replace('_', '-')}")
+            setattr(args, name, getattr(cfg, name))
         args.decomp = cfg.use_decomposition
     args.encoding = args.encoding or cfg.encoding
-    args.solver = args.solver or MAINLINE_SOLVER
+    args.solver = args.solver or backend
     if args.decomp_threshold is None:
         args.decomp_threshold = cfg.decomp_threshold
     args.decomp_strategy = args.decomp_strategy or cfg.decomp_strategy
+    if args.scale_limit is not None and args.scale_limit < 1:
+        parser.error('--scale-limit must be positive')
+    if args.project_bounds and args.no_preprocess:
+        parser.error('--project-bounds requires preprocessing')
+    if args.merge_products and args.encoding == 'BIN':
+        parser.error('--merge-products applies only to OH and UNA')
+    if args.harden_overflow and args.solver in ('NONE', 'RC2'):
+        parser.error('--harden-overflow requires an external MaxSAT solver')
     if args.solver == 'NONE' and not args.output:
         parser.error('solver NONE requires --output')
     return args
 
 
 def config_from_arguments(args):
-    cfg = mainline_config() if args.preset == "mainline" else EncodingConfig()
+    cfg = PRESETS[args.preset][0]() if args.preset else EncodingConfig()
+    if args.scale_limit is not None:
+        cfg.preprocess_scale_limit = args.scale_limit
+    if args.preset:
+        return cfg
     cfg.encoding = args.encoding
     cfg.enable_preprocess = not args.no_preprocess
     cfg.use_decomposition = args.decomp
@@ -304,28 +296,20 @@ def config_from_arguments(args):
     cfg.decomp_strategy = args.decomp_strategy
     cfg.decomp_exact = not args.decomp_relaxed
     cfg.decomp_shared = not args.no_decomp_shared
+    cfg.harden_overflow = args.harden_overflow
+    cfg.merge_products = args.merge_products
+    cfg.project_bounds = args.project_bounds
+    cfg.interval_rows = args.interval_rows
+    cfg.excess_cost = args.excess_cost
     cfg.weight_gcd_normalize = not args.no_weight_gcd
     return cfg
 
 
-def _run_cli(args):
+def main(argv=None):
+    args = parse_arguments(argv)
 
     problem_name = os.path.basename(args.input)
     t_start = time.time()
-
-    if args.timeout and hasattr(signal, 'SIGALRM'):
-        _timeout_ctx.update({
-            "problem_name": problem_name,
-            "encoding": args.encoding,
-            "solver": args.solver,
-            "t_start": t_start,
-        })
-
-        def _on_timeout(signum, frame):
-            raise _RunTimeout('Total runtime deadline exceeded')
-
-        signal.signal(signal.SIGALRM, _on_timeout)
-        signal.alarm(args.timeout)
 
     if not os.path.exists(args.input):
         print(f"Error: file not found - {args.input}", file=sys.stderr)
@@ -339,8 +323,6 @@ def _run_cli(args):
 
     try:
         problem = load_problem(args.input, k=args.k)
-    except _RunTimeout:
-        raise
     except Exception as e:
         print(f"Error: failed to parse problem file - {e}", file=sys.stderr)
         time_total = time.time() - t_start
@@ -358,6 +340,7 @@ def _run_cli(args):
     cfg = config_from_arguments(args)
     if args.timeout:
         total_timeout = int(args.timeout)
+        cfg.solve_deadline = t_start + total_timeout
         now = time.time()
         elapsed = now - t_start
         remaining = max(0.0, total_timeout - elapsed)
@@ -367,11 +350,7 @@ def _run_cli(args):
         # Ensure we keep some time for solving.
         if remaining - encoding_budget < 30.0:
             encoding_budget = max(0.0, remaining - 30.0)
-        cfg.encoding_deadline = (now + encoding_budget) if encoding_budget > 0 else 0.0
-        # Initial estimate; will be refreshed right before solving.
-        cfg.external_solver_timeout = max(0, int(remaining - encoding_budget - 5.0))
-    else:
-        cfg.external_solver_timeout = 0
+        cfg.encoding_deadline = now + (encoding_budget or remaining)
 
     if args.decomp and args.encoding != "BIN":
         print(f"Warning: --decomp only works with BIN encoding, "
@@ -400,13 +379,8 @@ def _run_cli(args):
             _write_wcnf(wcnf, args.output)
             print(f"WCNF saved to: {args.output}")
             return 0
-        # Refresh external solver timeout using the actual remaining wall-clock budget.
-        if args.timeout:
-            remaining = max(0.0, float(args.timeout) - (time.time() - t_start))
-            cfg.external_solver_timeout = max(0.001, remaining)
-            cfg.rc2_timeout = max(0.001, remaining)
         result = build_and_solve(problem, args.encoding, cfg, solver=args.solver, output_path=args.output)
-    except (EncodingTimeoutError, _EncodingTimeout) as e:
+    except EncodingTimeoutError as e:
         time_total = time.time() - t_start
         print(f"  [encoding-timeout] {e}", file=sys.stderr)
         enc_str = args.encoding
@@ -416,8 +390,6 @@ def _run_cli(args):
               f"Encoding {enc_str} Solver {args.solver} "
               f"Status TIMEOUT OPT N/A TimeTotal {time_total:.3f}")
         return 1
-    except _RunTimeout:
-        raise
     except Exception as e:
         print(f"Error: solving failed - {e}", file=sys.stderr)
         if args.verbose:
@@ -435,32 +407,35 @@ def _run_cli(args):
 
     if args.verify or result.get('solver_status') == 'INVALID':
         if args.verbose:
-            print(f"\nVerifying solving result...")
+            print("\nVerifying solving result...")
         report = result.get('verification')
         if report is not None:
             print('\n' + format_verification_report(report))
 
+    projection = result['encoding_stats'].get('projection')
+    if projection:
+        sizes = [str(projection[k]) for k in ('before', 'after_constraints', 'after_objective',
+                                              'after_linear') if k in projection]
+        print("  [domain sizes]", " -> ".join(sizes), f"(incumbent={projection['incumbent']})")
+        for key in ('relaxation_bound', 'component_bound', 'ellipsoid_points',
+                    'supported_points', 'aggregate_rows'):
+            if key in projection:
+                print(f"  [{key}]", projection[key])
+    if args.interval_rows:
+        print("  [interval rows]", result['encoding_stats']['constraints'].get('interval_rows', 0))
+        if result['encoding_stats']['constraints'].get('objective_cut'):
+            print("  [interval objective cutoff] active")
+    excess = result['encoding_stats'].get('excess')
+    if excess:
+        print("  [excess cost]", excess['fixed_cost'], "scaled units fixed,", excess['bits'], "bits")
+    hardening = result['encoding_stats'].get('hardening')
+    if hardening:
+        print(f"  [hardening] upper={hardening['upper']} hardened={hardening['hardened']} top={hardening['top']}")
+    if result.get('error'):
+        print(result['error'], file=sys.stderr)
     print("\n" + format_result(result, problem_name, time_read, time_total))
 
-    return 1 if result.get('solver_status') == 'INVALID' else 0
-
-
-def main(argv=None):
-    args = parse_arguments(argv)
-    alarm = bool(args.timeout and hasattr(signal, 'SIGALRM'))
-    previous_handler = signal.getsignal(signal.SIGALRM) if alarm else None
-    try:
-        return _run_cli(args)
-    except _RunTimeout:
-        ctx = _timeout_ctx
-        elapsed = time.time() - ctx['t_start']
-        print(f">>> Benchmark {ctx['problem_name']} Encoding {ctx['encoding']} "
-              f"Solver {ctx['solver']} Status TIMEOUT OPT N/A TimeTotal {elapsed:.3f}")
-        return 0
-    finally:
-        if alarm:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, previous_handler)
+    return 1 if result.get('solver_status') in ('INVALID', 'UNSUPPORTED') else 0
 
 
 if __name__ == "__main__":

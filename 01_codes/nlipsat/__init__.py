@@ -7,8 +7,9 @@ MaxSAT engines.  The package exposes these public entry points:
 
 * :func:`load_problem` – read an instance from a supported file format.
 * :class:`EncodingConfig` – configure encoding options (decomposition, etc.).
-* :func:`mainline_config` – the adopted complete BIN+D configuration.
+* :func:`mainline_config` – the adopted complete BIN+D configuration (LRN off).
 * :data:`MAINLINE_SOLVER` – the adopted RC2 backend.
+* :func:`optimized_config` and :data:`OPTIMIZED_SOLVER` – BIN+D with WMaxCDCL.
 * :func:`build_wcnf` – build a PySAT WCNF formula from a problem dictionary.
 * :func:`solve` – encode *and* solve in one call.
 * :func:`verify_solution` – check the decoded solution against the original
@@ -30,12 +31,14 @@ Quick start::
 """
 
 from .api import EncodingConfig, build_wcnf, load_problem, solve, verify_solution
-from solver.config import MAINLINE_SOLVER, mainline_config
+from solver.config import MAINLINE_SOLVER, OPTIMIZED_SOLVER, mainline_config, optimized_config
 
 __all__ = [
     "EncodingConfig",
     "MAINLINE_SOLVER",
     "mainline_config",
+    "OPTIMIZED_SOLVER",
+    "optimized_config",
     "build_wcnf",
     "load_problem",
     "solve",

@@ -6,7 +6,6 @@ All public symbols are re-exported from :mod:`nlipsat.__init__`.
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import sys
 from pathlib import Path
@@ -21,6 +20,7 @@ if str(_CODES_DIR) not in sys.path:
 from solver.config import EncodingConfig  # pyright: ignore[reportMissingImports] # noqa: E402
 from solver.solve import build_and_solve as _build_and_solve  # pyright: ignore[reportMissingImports] # noqa: E402
 from solver.solve import build_wcnf as _build_wcnf  # pyright: ignore[reportMissingImports] # noqa: E402
+from tools.inputs import load_problem as _load_problem
 from tools.verify import verify_solution as _verify_solution  # pyright: ignore[reportMissingImports] # noqa: E402
 
 
@@ -53,8 +53,7 @@ def load_problem(path: Union[str, Path], *, k: Optional[int] = None) -> Dict[str
         * ``constraints`` is a list of
           ``{"terms": [...], "sense": str, "rhs": number}``.
     """
-    main_module = _load_cli_main()
-    return main_module.load_problem(str(path), k=k)
+    return _load_problem(str(path), k=k)
 
 
 def build_wcnf(
@@ -140,14 +139,11 @@ def solve(
 
         * ``"encoding"``         – encoding name used
         * ``"solver"``           – solver name used
-        * ``"solver_status"``    – ``"OPTIMAL"``, ``"FEASIBLE"``, ``"UNSAT"``,
-          ``"TIMEOUT"``, ``"UNKNOWN"``, or ``"INVALID"``
+        * ``"solver_status"``    – ``"OPTIMAL"``, ``"FEASIBLE"``,
+          ``"UNSAT"``, ``"TIMEOUT"``, ``"UNKNOWN"``, or ``"INVALID"``
         * ``"objective_value"``  – decoded NLIP objective value (int or float)
-        * ``"objective_value_exact"`` – exact integer or rational value as text
-        * ``"verified"`` – original-problem witness check
-        * ``"decomposition_effective"`` – whether arithmetic multiplication was used
-        * ``"num_multiplications"`` – generated arithmetic multiplication nodes
-        * ``"multiplication_cache_hits"`` – reused arithmetic multiplication nodes
+        * ``"objective_value_exact"`` – exact integer or rational value as a string
+        * ``"verified"`` – whether the original witness passed verification
         * ``"maxsat_cost"``      – raw MaxSAT cost
         * ``"assignment"``       – list of signed Boolean literals
         * ``"name2idx"``         – variable-name map
@@ -202,16 +198,6 @@ def verify_solution(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-
-def _load_cli_main():
-    main_path = _CODES_DIR / "main.py"
-    spec = importlib.util.spec_from_file_location("_nlipsat_cli_main", main_path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load NLIPSat main module from {main_path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
 
 def _maybe_silence_stdout(verbose: bool):
     if verbose:

@@ -15,9 +15,9 @@ DIVERSE_ROOT="$BENCHMARK_ROOT/diverse_sat"
 MIPO_ROOT="$BENCHMARK_ROOT/mipo"
 
 # smoke 为十二家族接口小例；formal 转换全部清单；aes-check 检查六例的24份完整公式。
-# all 包含主批编码与共享消融；main / decomposition 可分别生成。
+# all 包含原主批和共享消融。optimized 单独生成 NLIP 优化任务。
 PROFILE=${1:-smoke}
-MATRIX=all
+MATRIX=${2:-all}
 PARTITION=bigmem-amd
 WORKERS=60
 JOB_MEMORY_GIB=970

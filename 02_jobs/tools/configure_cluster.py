@@ -32,21 +32,20 @@ def main():
     config['git'] = select('Git executable', [os.environ.get('AIJ_GIT'), shutil.which('git')], True)
     config['benchmark_root'] = select('NLIP_BENCHMARK_ROOT', [os.environ.get('NLIP_BENCHMARK_ROOT'),
         ROOT / config['benchmark_root']])
+    optimized = sys.argv[1:] == ['optimized']
     for key, name in [('MAXHS', 'maxhs'), ('WMAXCDCL', 'wmaxcdcl_static'), ('UWRMAXSAT', 'uwrmaxsat'), ('EVALMAXRES', 'EvalMaxSAT'), ('CADICAL', 'cadical')]:
+        if optimized and key != 'WMAXCDCL':
+            continue
         config['solver_paths'][key] = select('NLIP_' + key, [os.environ.get('NLIP_' + key),
             ROOT / config['solver_paths'][key] if config['solver_paths'].get(key) else None,
             software / 'bin' / name], True)
-    # Solver modes and seed policy come from the committed configuration.
-    arguments = config['external_solver_args']
-    helper = select('NLIP_EVALMAXRES_HELPER', [os.environ.get('NLIP_EVALMAXRES_HELPER'),
-        Path(config['solver_paths']['EVALMAXRES']).parent / 'nuwls', software / 'bin/nuwls'], True)
-    options = arguments['EVALMAXRES']
-    index = options.index('--path_anytime_solver')
-    options[index + 1] = helper
-    defaults = json.loads((ROOT / 'config.json').read_text())['solver_metadata']
-    metadata = config.setdefault('solver_metadata', {})
-    for backend, info in defaults.items():
-        metadata.setdefault(backend, info)
+    if not optimized:
+        arguments = config['external_solver_args']
+        helper = select('NLIP_EVALMAXRES_HELPER', [os.environ.get('NLIP_EVALMAXRES_HELPER'),
+            Path(config['solver_paths']['EVALMAXRES']).parent / 'nuwls', software / 'bin/nuwls'], True)
+        options = arguments['EVALMAXRES']
+        index = options.index('--path_anytime_solver')
+        options[index + 1] = helper
     if os.environ.get('NLIP_DIVERSE_ROOT'):
         config['families']['diverse']['input_root'] = os.environ['NLIP_DIVERSE_ROOT']
     if os.environ.get('NLIP_MIPO_ROOT'):
@@ -65,7 +64,7 @@ def main():
     # Only the resolved site config is local; committed source stays clean.
     destination.write_text(json.dumps(config, indent=2) + '\n')
     resolved = load_config(destination)
-    jobs = make_jobs(resolved, 'formal', 'main', list(resolved['families']))
+    jobs = make_jobs(resolved, 'formal', 'optimized' if optimized else 'main', list(resolved['families']))
     print(json.dumps({'config': str(destination), 'python': resolved['python'], 'benchmark_root': resolved['benchmark_root'],
         'solver_paths': resolved['solver_paths'], 'mipo_root': resolved['families']['mipo']['input_root'],
         'runs': len(jobs), 'by_family': dict(Counter(j['family'] for j in jobs))}, indent=2))

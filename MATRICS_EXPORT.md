@@ -2,11 +2,23 @@
 
 代码从 GitHub 更新，数据单独上传。当前正式清单为879个输入。第1–6步准备编码环境、检查完整公式并导出WCNF/CNF，不需要安装外部MaxSAT求解器或商业基线。第7步将已导出的公式交给外层测试脚本，通过单实例入口调用已安装的求解器。
 
-## 当前就绪状态（2026-12-07）
+## NLIP 优化和两阶段交接
 
-879个清单输入已在MatriCS定位，223个新增JSON已同步。Python3.11.7项目环境已安装固定编码依赖，核心导入和最小SAT调用通过。启动入口已处理账户旧AIJ_PYTHON/PYTHONHOME的干扰。44份小例、24份AES、3299份正式转换均已生成计划，尚未提交任何作业；计算节点运行、AES完整编码与正式性能结果尚待完成。
+单题入口在 `01_codes` 下运行 `python -m nlipsat instance.json --preset optimized --verify`。先设置 `NLIP_WMAXCDCL`。优化预设启用精确共享 BIN+D、变量域投影、区间编码、超额成本与后端超限硬化。通用预设 `mainline` 保留 RC2。
 
-转换阶段不需要外部MaxSAT程序。求解阶段仍有以下事项。
+在 `NLIP-instance-export` 中，`bash submit_shell.sh smoke optimized` 只生成 11 个家族的示例计划。多个家族复用同一小例。`optimized` 独立覆盖全部 729 个优化输入，不沿用旧 BIN+D 子集。默认 `all` 是旧配置，包含 SMT。两个矩阵分别生成、计时与汇总。
+
+第二阶段按 `encoding_results.csv` 选取 `ENCODED` 的 WCNF，使用 `bash run_wmaxcdcl.sh "$formula"`，其中 `formula` 是导出文件绝对路径。同目录保留 `job.json`、`result.json` 和 `recovery.pkl`，仅使用本项目可信批次。保留失败项及日志，避免只汇总成功任务。
+
+- `unsupported_backends` 记录已知不适用的后端。`hardening_candidates` 标出需尝试精确硬化的后端，仍须运行第二阶段。临时公式仅供求解，代价和原题验解使用原公式。
+- `solve-WMAXCDCL/result.json` 保存任务、版本、后端参数、状态、精确目标值、验解和时间。`total_wall_seconds = encode_wall_seconds + solve_wall_seconds`。求解时间包含入口初始化 `setup_seconds`、读入、必要的硬化和后端执行，不能重复相加。求解子进程预算扣除转换和初始化。验解时间 `verify_wall_seconds` 单列，限时 120 秒。
+- 原题验解证明返回赋值满足约束且目标值正确。最优性状态由后端报告。求解时只能使用与转换批次匹配的代码与选项。不同后端复用公式时分别计入完整编码时间。
+
+## 原批次记录
+
+旧正式作业 723982 包含 3,299 项。仅看 NLIP 优化有 2,549 项，其中 2,327 项完成，105 项内存超限，117 项转换出错。下列旧站点设置仅供复现，使用新预设时须另建批次。
+
+转换阶段不需要外部 MaxSAT 程序。下列求解器部署信息为历史记录。
 
 - MaxHS配置入口 `/users/scherif/ComputeSpace/solvers/bin/maxhs` 尚不存在。已有 `/users/scherif/ComputeSpace/solvers/maxhs` 提供CPLEX选项，与约定的SCIP构建及 `-optimizer=scip -optimizer-threads=1 -no-lp-harden-reduced` 参数不匹配，不能仅改路径替代。需准备约定构建，或另行决定修改MaxHS实验模式。
 - UWrMaxSAT按用户决定复用现有2.0.0，配置参数的帮助调用已通过。其内嵌SCIP版本尚未独立确认；未完成计算节点端到端小例。
@@ -149,13 +161,13 @@ tail -n 25 "$BATCH"/slurm-*.log
 
 实际结果为20项 `ENCODED`，且20项参考赋值、目标恢复和原问题回代均为 `CHECKED`。`aes_8bit_template_tasca_256support` 的OH、UNA、BIN、BIN+D四项在16 GiB单实例上限下为 `OOM`。`aes-check.json` 的 `passed=false` 和Slurm退出码1如实表示未达到24/24，不是其余20项正确性失败。本次保持879输入及16 GiB统一预算，正式转换保留该实例和失败状态；不得将4项OOM当成求解器超时或从结果中删去。
 
-## 6. 正式转换与交接
+## 6. 原批次的转换与交接
 
-小例已通过；AES预检的20项成功、4项OOM已记录。按相同预算准备正式批次，并保留所有成功与失败记录。
+以下命令会准备包括 SMT 的旧矩阵。正式运行前核对所选矩阵、批次目录、资源和版本。
 
 ```bash
 cd /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export
-bash submit_shell.sh formal
+bash submit_shell.sh formal all
 bash submit_all.sh
 ```
 

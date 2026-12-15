@@ -4,6 +4,18 @@ NLIPSat Toolkit core with AIJ statistics and Wallace-tree multiplication. The ma
 
 For formula export on MatriCS, follow [MATRICS_EXPORT.md](MATRICS_EXPORT.md). For the full solver matrix and deployment instructions, use [NLIP_GUIDE.md](NLIP_GUIDE.md). Benchmark scope and source references are in [00_benchmark/README.md](00_benchmark/README.md).
 
+## NLIP 优化和两阶段交接
+
+单题入口在 `01_codes` 下运行 `python -m nlipsat instance.json --preset optimized --verify`。先设置 `NLIP_WMAXCDCL`。优化预设启用精确共享 BIN+D、变量域投影、区间编码、超额成本与后端超限硬化。通用预设 `mainline` 保留 RC2。
+
+在 `NLIP-instance-export` 中，`bash submit_shell.sh smoke optimized` 只生成 11 个家族的示例计划。多个家族复用同一小例。`optimized` 独立覆盖全部 729 个优化输入，不沿用旧 BIN+D 子集。默认 `all` 是旧配置，包含 SMT。两个矩阵分别生成、计时与汇总。
+
+第二阶段按 `encoding_results.csv` 选取 `ENCODED` 的 WCNF，使用 `bash run_wmaxcdcl.sh "$formula"`，其中 `formula` 是导出文件绝对路径。同目录保留 `job.json`、`result.json` 和 `recovery.pkl`，仅使用本项目可信批次。保留失败项及日志，避免只汇总成功任务。
+
+- `unsupported_backends` 记录已知不适用的后端。`hardening_candidates` 标出需尝试精确硬化的后端，仍须运行第二阶段。临时公式仅供求解，代价和原题验解使用原公式。
+- `solve-WMAXCDCL/result.json` 保存任务、版本、后端参数、状态、精确目标值、验解和时间。`total_wall_seconds = encode_wall_seconds + solve_wall_seconds`。求解时间包含入口初始化 `setup_seconds`、读入、必要的硬化和后端执行，不能重复相加。求解子进程预算扣除转换和初始化。验解时间 `verify_wall_seconds` 单列，限时 120 秒。
+- 原题验解证明返回赋值满足约束且目标值正确。最优性状态由后端报告。求解时只能使用与转换批次匹配的代码与选项。不同后端复用公式时分别计入完整编码时间。
+
 ## Layout
 
 | Directory | Purpose |

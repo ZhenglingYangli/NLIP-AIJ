@@ -70,7 +70,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--config')
     ap.add_argument('--profile',choices=['formal','smoke'],default='formal')
-    ap.add_argument('--matrix',choices=['main','decomposition'],default='main')
+    ap.add_argument('--matrix',choices=['main','decomposition','optimized'],default='main')
     ap.add_argument('--output',type=Path)
     ap.add_argument('--workers',type=int,help='default 60 for formal runs, 1 for small tests')
     ap.add_argument('--partition',choices=list(PARTITION_LIMITS),default=PARTITION)
@@ -87,7 +87,10 @@ def main():
         name=a.matrix if a.profile=='formal' else 'smoke-'+a.matrix
         a.output=ROOT/'results'/name
     config=load_config(a.config)
-    subprocess.run([config['python'], str(ROOT / 'tools/check_environment.py')], check=True)
+    check = [config['python'], str(ROOT / 'tools/check_environment.py')]
+    if a.matrix == 'optimized':
+        check.append('--core-only')
+    subprocess.run(check, check=True)
     if a.memory_gib is None and a.profile == 'formal' and os.environ.get('NLIP_JOB_MEMORY_GIB'):
         a.memory_gib = int(os.environ['NLIP_JOB_MEMORY_GIB'])
     if a.memory_gib is None:

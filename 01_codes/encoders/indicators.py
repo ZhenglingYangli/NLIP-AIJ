@@ -3,12 +3,15 @@ import itertools
 import time
 
 from pysat.formula import WCNF
-from tools.preprocessing import EncodingTimeoutError as _EncodingTimeout
+
+
+class EncodingTimeoutError(TimeoutError):
+    """An encoding phase exceeded the caller's deadline."""
 
 
 def _check_deadline(deadline):
     if deadline > 0 and time.time() > deadline:
-        raise _EncodingTimeout('Encoding deadline exceeded')
+        raise EncodingTimeoutError('Encoding deadline exceeded')
 
 
 def _products(terms, problem, name2idx, vpool, encoding, lb_map, deadline):
@@ -74,12 +77,32 @@ def constraint_indicators(terms, problem, name2idx, vpool, encoding, lb_map, dea
     return literals, weights, hard
 
 
-def indicator_objective(problem, name2idx, vpool, encoding, lb_map, deadline):
+def _merged_products(terms, *args):
+    """Sum coefficients of identical indicator products before choosing their sign."""
+    groups = {}
+    for term in terms:
+        support = tuple(sorted(term.get('vars') or {}))
+        groups.setdefault(support, []).append(term)
+    for group in groups.values():
+        if len(group) == 1:
+            yield from _products(group, *args)
+            continue
+        weights = {}
+        for row, weight in _products(group, *args):
+            key = tuple(x for x, _, _ in row)
+            weights[key] = weights.get(key, 0) + weight
+        for key, weight in weights.items():
+            if weight:
+                yield tuple((x, -x, None) for x in key), weight
+
+
+def indicator_objective(problem, name2idx, vpool, encoding, lb_map, deadline, merge=False):
     """Keep unit soft clauses before direct negative products, as in the original WCNF."""
     formula, direct = WCNF(), WCNF()
     negative_total = 0
     terms = problem['objective'].get('terms', [])
-    for row, weight in _products(terms, problem, name2idx, vpool, encoding, lb_map, deadline):
+    products = _merged_products if merge else _products
+    for row, weight in products(terms, problem, name2idx, vpool, encoding, lb_map, deadline):
         if len(row) == 1:
             x, neg_x, _ = row[0]
             formula.append([x if weight > 0 else neg_x], weight=abs(weight))

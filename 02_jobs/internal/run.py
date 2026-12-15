@@ -58,7 +58,7 @@ def main():
     ap.add_argument('--config')
     ap.add_argument('--print-python', action='store_true', help='print the configured interpreter without planning or solving')
     ap.add_argument('--profile', choices=['smoke', 'formal'], default='smoke')
-    ap.add_argument('--matrix', choices=['main', 'decomposition', 'baselines'], default='main')
+    ap.add_argument('--matrix', choices=['main', 'decomposition', 'baselines', 'optimized'], default='main')
     ap.add_argument('--families', nargs='+', help='configured family names; defaults to all')
     ap.add_argument('--workers', type=int)
     ap.add_argument('--methods', nargs='+', help='run only these exact method ids')
@@ -78,7 +78,10 @@ def main():
             args.methods = None
         else:
             args.families = [args.family or 'qplib']
-            args.methods = [args.method or ('bin-cadical' if args.family == 'smt' else 'bin-wmaxcdcl')]
+            if args.matrix == 'optimized' and not args.method:
+                args.methods = None
+            else:
+                args.methods = [args.method or ('bin-cadical' if args.family == 'smt' else 'bin-wmaxcdcl')]
         args.execute = True
     if args.workers is None:
         args.workers = 7 if args.action == 'run' else 1
@@ -93,6 +96,8 @@ def main():
     if unknown:
         ap.error('unknown families: ' + ', '.join(sorted(unknown)))
     jobs = make_jobs(config, args.profile, args.matrix, families)
+    if not jobs:
+        ap.error("no compatible jobs for the selected families and matrix")
     if args.methods:
         missing = set(args.methods) - {j['method']['id'] for j in jobs}
         if missing:

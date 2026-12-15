@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def verify(folder, batch):
-    from convert_instances import attach, load_recovery
+    from convert_instances import attach, load_recovery, recover_objective
     plan = json.loads((batch / 'plan.json').read_text())
     attach(plan['repo'])
     from pysat.formula import WCNF
@@ -27,7 +27,6 @@ def verify(folder, batch):
     original = recovery['original_problem']
     assert verify_values(original, witness)[0] == expected
     formula = WCNF(from_file=str(folder / 'formula.wcnf'))
-    assert sum(formula.wght) == recovery['total_soft_weight']
     assumptions = []
     for name, info in recovery['processed_problem']['variables'].items():
         width = int(info['ub']) - int(info['lb'])
@@ -45,11 +44,7 @@ def verify(folder, batch):
     signed = set(model)
     assert all(any(lit in signed for lit in clause) for clause in formula.hard)
     cost = sum(w for clause, w in zip(formula.soft, formula.wght) if not any(lit in signed for lit in clause))
-    shifted = (sum(formula.wght) - cost - recovery['neg_soft_total']) * recovery['weight_gcd']
-    meta = recovery['preprocess_meta'].get('objective', {})
-    objective = Fraction(shifted) * Fraction(meta.get('scale_gcd', 1), meta.get('scale_lcm', 1)) + meta.get('constant_shift', 0)
-    if meta.get('sense_flip', False):
-        objective = -objective
+    objective = recover_objective(formula, recovery, cost)
     assert objective == expected, (objective, expected)
     valid, report = verify_solution(original, {
         'assignment': model, 'vpool': SimpleNamespace(obj2id=recovery['literal_ids']),

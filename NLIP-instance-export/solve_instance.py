@@ -3,7 +3,6 @@ import time
 STARTED = time.monotonic()
 
 import argparse
-from fractions import Fraction
 import json
 import os
 from pathlib import Path
@@ -22,71 +21,58 @@ def emit(kind, value):
     print('AIJ_' + kind + ' ' + json.dumps(value), flush=True)
 
 
-def check_answer(request, returncode):
+def read_large_formula(path):
+    """Read our one-clause-per-line legacy WCNF without int64 or float conversion."""
+    from pysat.formula import WCNF
+    formula = WCNF()
+    with Path(path).open('rb') as source:
+        header = next(line.split() for line in source if line.startswith(b'p '))
+        formula.nv, count, formula.topw = map(int, header[2:])
+        for line in source:
+            if not line.strip() or line.startswith(b'c'):
+                continue
+            weight, *clause, end = map(int, line.split())
+            if end != 0:
+                raise ValueError('unterminated WCNF clause')
+            if weight == formula.topw:
+                formula.hard.append(clause)
+            else:
+                formula.soft.append(clause)
+                formula.wght.append(weight)
+    if len(formula.hard) + len(formula.soft) != count or sum(formula.wght) + 1 != formula.topw:
+        raise ValueError('inconsistent exported WCNF header')
+    return formula
+
+
+def check_answer(request, returncode, original=None, hardening=None):
     """Check DIMACS output, formula cost and the original problem witness."""
-    from convert_instances import load_recovery
+    from convert_instances import load_recovery, recover_objective
     from pysat.formula import CNF, WCNF
     from tools.verify import verify_solution
     decision = request['task'] == 'decision'
-    formula = (CNF if decision else WCNF)(from_file=request['formula'])
-    hard = formula.clauses if decision else formula.hard
-    status_line, reported_cost, model_lines = '', None, []
-    in_model = False
-    with Path(request['output'], 'solver.log').open(errors='replace') as source:
-        for raw in source:
-            line = raw.strip()
-            if line.startswith('s '):
-                status_line, in_model = line[2:].strip(), False
-            elif line.startswith('o '):
-                reported_cost, in_model = int(line.split()[1]), False
-            elif line.startswith('v '):
-                if not in_model:
-                    model_lines = []
-                model_lines.append(line[2:].strip())
-                in_model = True
-    declared = {'OPTIMUM FOUND': 'OPTIMAL', 'SATISFIABLE': 'SAT' if decision else 'FEASIBLE',
-                'UNSATISFIABLE': 'UNSAT'}.get(status_line)
-    exit_status = {10: 'SAT' if decision else 'FEASIBLE', 20: 'UNSAT', 30: 'OPTIMAL'}.get(returncode)
-    if declared and exit_status and declared != exit_status:
-        raise ValueError('solver status and exit code disagree')
-    status = declared or exit_status or 'UNKNOWN'
-    if decision and status == 'OPTIMAL':
-        raise ValueError('optimization status on a decision input')
-    if status in ('UNSAT', 'UNKNOWN'):
-        return dict(status=status, verified=False)
-    if not model_lines and formula.nv:
-        raise ValueError('solver returned no model')
-    tokens = ' '.join(model_lines).split()
-    if len(tokens) == 1 and len(tokens[0]) == formula.nv and set(tokens[0]) <= {'0', '1'}:
-        model = [i if bit == '1' else -i for i, bit in enumerate(tokens[0], 1)]
+    if original is not None:
+        formula = original
+    elif request.get('exact_weights'):
+        formula = read_large_formula(request['formula'])
     else:
-        model = [int(t) for t in tokens if t != '0']
-    signed = set(model)
-    if any(-lit in signed for lit in signed) or any(not any(lit in signed for lit in c) for c in hard):
-        raise ValueError('model violates the exported hard formula')
+        formula = (CNF if decision else WCNF)(from_file=request['formula'])
+    from solver.solve import read_solver_answer
+    with Path(request['output'], 'solver.log').open(errors='replace') as source:
+        status, model, cost = read_solver_answer(source, returncode, formula, decision=decision,
+                                                 hardening=hardening, declared_nv=request.get('declared_variables'))
+    if model is None:
+        return dict(status=status, verified=False)
     recovery = load_recovery(Path(request['recovery']))
-    objective, cost = None, None
-    if not decision:
-        cost = sum(w for c, w in zip(formula.soft, formula.wght) if not any(lit in signed for lit in c))
-        if reported_cost is not None and reported_cost != cost:
-            raise ValueError('reported cost differs from the model cost')
-        if sum(formula.wght) != recovery['total_soft_weight']:
-            raise ValueError('formula and recovery weights disagree')
-        shifted = (sum(formula.wght) - cost - recovery['neg_soft_total']) * recovery['weight_gcd']
-        meta = recovery['preprocess_meta'].get('objective', {})
-        objective = Fraction(shifted) * Fraction(meta.get('scale_gcd', 1), meta.get('scale_lcm', 1))
-        objective += meta.get('constant_shift', 0)
-        if meta.get('sense_flip', False):
-            objective = -objective
+    objective = None if decision else recover_objective(formula, recovery, cost)
     valid, report = verify_solution(recovery['original_problem'], {
         'assignment': model, 'vpool': SimpleNamespace(obj2id=recovery['literal_ids']),
         'name2idx': recovery['name2idx'], 'processed_problem': recovery['processed_problem'],
         'preprocess_meta': recovery['preprocess_meta'],
-        'objective_value_exact': str(objective) if objective is not None else None}, recovery['encoding'])
+        'objective_value_exact': str(objective) if status == 'OPTIMAL' else None}, recovery['encoding'])
     if not valid:
         raise ValueError('original problem verification failed: ' + '; '.join(report['errors']))
     return dict(status=status, verified=True, maxsat_cost=cost,
-                objective_exact=str(objective) if objective is not None else None,
+                objective_exact=None if decision else report['computed_objective_exact'],
                 witness=report['var_values'])
 
 
@@ -95,7 +81,37 @@ def worker(path):
     request = json.loads(path.read_text())
     attach(request['repo'])
     stage, returncode = 'solve', None
+    original = hardening = temporary = None
     try:
+        if request['task'] != 'decision':
+            from solver.config import external_weight_issue
+            with Path(request['formula']).open('rb') as source:
+                header = next(line.split() for line in source if line.startswith(b'p '))
+            if header[:2] != [b'p', b'wcnf'] or len(header) != 5:
+                raise ValueError('expected exported legacy WCNF with top')
+            request['declared_variables'] = int(header[2])
+            top = int(header[4])
+            request['exact_weights'] = top > 2**53
+            issue = external_weight_issue(top, request['solver'])
+            if issue and request.get('harden_overflow'):
+                from convert_instances import load_recovery
+                from solver.solve import prepare_external_formula, _write_wcnf
+                original = read_large_formula(request['formula'])
+                data = load_recovery(Path(request['recovery']))
+                sent, hardening = prepare_external_formula(
+                    original, request['solver'], data['encoding'], data['name2idx'], data['literal_ids'])
+                top = sent.topw
+                issue = external_weight_issue(top, request['solver'])
+                if not issue:
+                    temporary = Path(request['output']) / 'hardened.wcnf'
+                    _write_wcnf(sent, str(temporary))
+                    request['command'][-1] = str(temporary)
+                del sent, data
+            if issue:
+                emit('RESULT', dict(status='UNSUPPORTED', verified=False,
+                                    error=f'{issue}, top={top}', hardening=hardening, solver_returncode=None))
+                return
+        emit('PHASE', {'phase': 'backend', 'at': time.monotonic()})
         with Path(request['output'], 'solver.log').open('w') as log:
             # Inherit the supervised worker's process group so timeout kills
             # the solver and its descendants together.
@@ -106,9 +122,17 @@ def worker(path):
         if returncode not in (0, 10, 20, 30):
             result = dict(status='ERROR', verified=False, error=f'solver exit code {returncode}')
         else:
-            result = check_answer(request, returncode)
+            result = check_answer(request, returncode, original, hardening)
+            if hardening and (result['status'] == 'UNSAT' or
+                              (result['status'] == 'OPTIMAL' and result['maxsat_cost'] > hardening['upper'])):
+                raise ValueError('result contradicts the feasible hardening bound')
     except Exception as exc:
         result = dict(status='INVALID' if stage == 'verify' else 'ERROR', verified=False, error=str(exc))
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    if hardening:
+        result.update(hardening=hardening, external_command=request['command'])
     result['solver_returncode'] = returncode
     emit('RESULT', result)
 
@@ -138,41 +162,36 @@ def main():
     output = (args.output or folder / ('solve-' + args.solver)).resolve()
     output.mkdir(parents=True, exist_ok=False)
     repo = str(args.repo or os.environ.get('NLIP_REPO') or job['repo'])
-    config = json.loads((Path(repo) / '02_jobs/config.json').read_text())
-    metadata = dict(config['solver_metadata'][args.solver])
+    from convert_instances import attach, write_json
+    jobs = attach(repo)
+    from internal.experiment import load_config
+    config = load_config(jobs / 'config.json')
+    metadata = dict(config.get('solver_metadata', {}).get(args.solver, {}))
     custom_command = args.command is not None
     if custom_command:
         metadata['seed_policy'] = 'custom command; inspect recorded arguments'
     else:
         executable = args.executable or os.environ.get('NLIP_' + args.solver) or config['solver_paths'][args.solver]
-        options = list(config['external_solver_args'][args.solver])
+        options = list(config.get('external_solver_args', {}).get(args.solver, []))
+        if args.solver == 'UWRMAXSAT' and '-m' not in options:
+            options = ['-m', '-bm'] + options
         if args.solver == 'MAXHS':
             options = ['-printSoln', '-printSoln-old-format'] + options
-        if args.solver == 'EVALMAXRES':
+        if args.solver == 'EVALMAXRES' and '--path_anytime_solver' in options:
             index = options.index('--path_anytime_solver')
             options[index + 1] = os.environ.get('NLIP_EVALMAXRES_HELPER') or str(Path(executable).parent / 'nuwls')
         args.command = [executable] + options
-    from convert_instances import attach, write_json
-    attach(repo)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     request = dict(repo=repo, task=job['task'], output=str(output), solver=args.solver,
                    encoding_result=str(folder / 'result.json'), budget_seconds=budget,
                    encode_wall_seconds=encoding, command=args.command, solver_metadata=metadata,
-                   custom_command=custom_command)
+                   custom_command=custom_command, harden_overflow=job.get('options', {}).get('harden_overflow', False))
     result = dict(status=encoded['status'], verified=False, solve_wall_seconds=0.0, verify_wall_seconds=0.0)
+    setup = 0.0
     remaining = max(0.0, budget - encoding)
-    issue = None
-    if encoded['status'] == 'ENCODED' and job['task'] == 'optimization':
-        # Read the actual legacy header, including exports from older batches.
-        from solver.config import external_weight_issue
-        with (folder / Path(encoded['formula']).name).open() as stream:
-            header = next(line for line in stream if line.startswith('p wcnf '))
-        issue = external_weight_issue(int(header.split()[4]), args.solver)
-    if issue:
-        result.update(status='UNSUPPORTED', error=issue)
-    elif encoded['status'] == 'ENCODED' and remaining > 0:
+    if encoded['status'] == 'ENCODED' and remaining > 0:
         from internal.supervisor import supervise
         formula = folder / Path(encoded['formula']).name
         recovery = folder / Path(encoded['recovery']).name
@@ -195,9 +214,11 @@ def main():
     elif encoded['status'] == 'ENCODED':
         result.update(status='TIMEOUT', termination='BUDGET_EXHAUSTED')
     total = encoding + result['solve_wall_seconds']
+    result.update({key: job.get(key) for key in ('id', 'family', 'variant', 'matrix', 'core_commit')})
+    result.update(setup_seconds=setup, remaining_after_encoding_seconds=max(0.0, budget - encoding))
     result.update(solver=args.solver, input=job['input'], task=job['task'], encoding=job['encoding'],
                   encode_wall_seconds=encoding, budget_seconds=budget, encoding_status=encoded['status'],
-                  total_wall_seconds=total, external_command=request['command'],
+                  total_wall_seconds=total, external_command=result.get('external_command', request['command']),
                   host=platform.node(), python_version=sys.version,
                   solver_metadata=metadata, custom_command=custom_command)
     write_json(output / 'result.json', result)
@@ -214,7 +235,7 @@ def main():
     print(f'c Verification time : {result["verify_wall_seconds"]:.6f}s')
     print(f'c Result file : {output / "result.json"}')
     print(f'c Total time : {int(total)}s', flush=True)
-    return 1 if result['status'] in ('ERROR', 'INVALID') else 0
+    return 1 if result['status'] in ('ERROR', 'INVALID', 'UNSUPPORTED') else 0
 
 
 if __name__ == '__main__':

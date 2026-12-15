@@ -30,9 +30,9 @@ MIPO原始870个文件保留，清单只取261个。新家族均读取外部JSON
 
 BIN+D 覆盖353个输入，分别为 MIPO159、SMT150、MINLPLib4、KeeLoq4、AES6、装箱30。MIPO 和 MINLPLib 的子集分别见 mipo_bin_d_list.txt、minlplib_bin_d_list.txt。乘法节点共享消融保留 MIPO159／WMaxCDCL、SMT150／CaDiCaL，共309次。算法与辅助变量定义方式保持不变。配置随源码发布。独立转换及AES检查见 [MatriCS转换步骤](MATRICS_EXPORT.md)。AES完整检查已经在MatriCS执行，20/24份公式编码及参考解回代通过，256support的四种编码达到16 GiB上限并记为OOM。普通pilot仍用四个固定真实输入检查63个代表性配置，不将大型AES最优化作为60秒环境检查的通过条件。完整新矩阵尚未产生正式性能结果。
 
-**转换和交接（2026-12-14）** 正式比较仍按每份 16 GiB、3,600 秒计。OH、UNA 的一般多项式约束展开后超过 10 个非零指示项时，使用精确加法器。旧批次的转换时间和公式不能直接混入新版性能比较。QPLIB 的精确缩放参数设为 $10^{24}$，不舍入系数。
+**转换和交接**　原主批与新优化批分开统计。新增 `optimized` 只覆盖 729 个优化输入，沿用各族精确整数化上限。OH、UNA 和 BIN 的原有入口仍可用。
 
-请通过 `NLIP-instance-export/solve_instance.py` 交接。新导出表的 `unsupported_backends` 列记录不满足实验数值范围的后端。已转换不代表每个后端均适用。旧批次也会在启动时检查 WCNF 头。当前实验保守要求旧式 WCNF 的 top 小于 $2^{63}$，MaxHS 使用 SCIP 浮点接口时额外要求软权重总和不超过 $2^{53}$。超出时记录 `UNSUPPORTED`，不启动相应外部求解器。这是实验保护条件，不代表所有求解器都有同一硬上限。保留 OOM、超时和不支持的原始记录。
+详见 [NLIP 优化和两阶段交接](MATRICS_EXPORT.md#nlip-优化和两阶段交接)。仅在未启用硬化或硬化后仍超限时将相应后端记为 `UNSUPPORTED`。
 
 
 ### 2. 输入与计时
@@ -493,4 +493,4 @@ source 02_jobs/submit_shell.sh
 
 ## MatriCS 当前剩余事项
 
-参见 [转换手册的当前就绪状态](MATRICS_EXPORT.md#当前就绪状态2026-12-07)。编码环境与输入已准备；计算节点小例44/44通过，AES完整检查20份成功并通过参考解验证、4份OOM。MaxHS的SCIP构建和直接基线环境尚未就绪。UWrMaxSAT已确定复用2.0.0，不再将版本差异列为待决定事项。
+参见 [转换手册的原批次记录](MATRICS_EXPORT.md#原批次记录)。编码环境与输入已准备；计算节点小例44/44通过，AES完整检查20份成功并通过参考解验证、4份OOM。MaxHS的SCIP构建和直接基线环境尚未就绪。UWrMaxSAT已确定复用2.0.0，不再将版本差异列为待决定事项。

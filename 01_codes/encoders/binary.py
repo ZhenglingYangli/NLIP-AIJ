@@ -3,7 +3,31 @@
 import itertools
 from typing import Dict, Any, List, Tuple
 from pysat.formula import WCNF, IDPool
-from .indicators import _check_deadline
+
+
+def should_decompose(powers, problem, threshold):
+    """Switch to arithmetic circuits for high degree or a large bit expansion."""
+    degree = sum(map(int, powers.values()))
+    if degree >= threshold:
+        return True
+    if degree < 2 or len(powers) < 2:
+        return False
+    size = 1
+    for name, power in powers.items():
+        size *= max(1, int(problem['variables'][name]['ub']).bit_length()) ** int(power)
+    return size > 256
+
+
+def product_literal(a, b, vpool, cache, emit):
+    """Define a binary product once within the given clause scope."""
+    key = min(a, b), max(a, b)
+    if key not in cache:
+        z = vpool.id(f'z_lin_{key[0]}_{key[1]}')
+        emit([-z, a])
+        emit([-z, b])
+        emit([z, -a, -b])
+        cache[key] = z
+    return cache[key]
 
 
 def encode_term_bin(
@@ -14,11 +38,9 @@ def encode_term_bin(
     z_prefix: str,
     lb_map: Dict[str, int] = None,
     for_objective: bool = False,
-    and_cache: Dict = None,
-    deadline: float = 0.0
+    and_cache: Dict = None
 ) -> Tuple[Dict[Tuple, Tuple[int, int]], List[List[int]], List[Tuple[List[int], int]]]:
 
-    _check_deadline(deadline)
     term_vars = term.get('vars', {}) or {}
     c = int(term.get('c', 1))
 
@@ -49,9 +71,7 @@ def encode_term_bin(
     hard_clauses = []
     direct_soft = []
 
-    for iteration, r_tuple in enumerate(itertools.product(*bit_ranges)):
-        if iteration % 2000 == 0:
-            _check_deadline(deadline)
+    for r_tuple in itertools.product(*bit_ranges):
         weight = c * (2 ** sum(r_tuple))
 
         # Optimization: for linear terms (k=1), use the variable literal directly
@@ -118,8 +138,7 @@ def encode_polynomial_bin(
     z_prefix: str = "z_bin",
     lb_map: Dict[str, int] = None,
     for_objective: bool = False,
-    external_and_cache: Dict = None,
-    deadline: float = 0.0
+    external_and_cache: Dict = None
 ) -> Tuple[Dict[Tuple, Tuple[int, int]], List[List[int]], List[Tuple[List[int], int]]]:
     if not terms:
         return {}, [], []
@@ -134,7 +153,7 @@ def encode_polynomial_bin(
         t_prefix = f"{z_prefix}_t{t_idx}"
         z_map, hard, direct = encode_term_bin(
             term, problem, name2idx, vpool, t_prefix, lb_map, for_objective,
-            and_cache=and_cache, deadline=deadline
+            and_cache=and_cache
         )
 
         for r_tuple, (z_var, weight) in z_map.items():
@@ -151,8 +170,7 @@ def encode_objective_bin(
     name2idx: Dict[str, int],
     vpool: IDPool,
     lb_map: Dict[str, int] = None,
-    external_and_cache: Dict = None,
-    deadline: float = 0.0
+    external_and_cache: Dict = None
 ) -> WCNF:
     w = WCNF()
     terms = problem['objective'].get('terms', [])
@@ -162,7 +180,7 @@ def encode_objective_bin(
 
     z_mapping, hard_clauses, direct_soft = encode_polynomial_bin(
         terms, problem, name2idx, vpool, "z_bin_obj", lb_map, for_objective=True,
-        external_and_cache=external_and_cache, deadline=deadline
+        external_and_cache=external_and_cache
     )
 
     for clause in hard_clauses:
@@ -198,8 +216,7 @@ def encode_objective_bin_with_decomposition(
     decomp_strategy: str = "sequential",
     decomp_exact: bool = True,
     decomp_shared: bool = True,
-    external_and_cache: Dict = None,
-    deadline: float = 0.0
+    external_and_cache: Dict = None
 ) -> WCNF:
     from .decomposition import encode_term_decomp, MulCache
 
@@ -217,9 +234,7 @@ def encode_objective_bin_with_decomposition(
     neg_soft_total = 0
 
     for t_idx, term in enumerate(terms):
-        _check_deadline(deadline)
         tv = term.get('vars', {}) or {}
-        degree = sum(int(p) for p in tv.values())
         c = int(term.get('c', 1))
 
         # Determine sense: exact (paper default) or relaxed
@@ -230,26 +245,16 @@ def encode_objective_bin_with_decomposition(
 
         # Adaptive decomposition: also trigger for quadratic terms with large
         # bit-product (many AND gates in standard BIN encoding).
-        use_decomp_for_term = degree >= decomp_threshold
-        if not use_decomp_for_term and degree >= 2 and len(tv) >= 2:
-            bit_product = 1
-            for vn, p in tv.items():
-                ub = int(problem['variables'][vn]['ub'])
-                nb = max(1, ub.bit_length())
-                bit_product *= nb ** int(p)
-            if bit_product > 256:
-                use_decomp_for_term = True
-
-        if use_decomp_for_term:
+        if should_decompose(tv, problem, decomp_threshold):
             z_mapping, hard_clauses = encode_term_decomp(
                 term, problem, name2idx, vpool, f"decomp_t{t_idx}", lb_map,
-                sense=sense, strategy=decomp_strategy, cache=cache, deadline=deadline
+                sense=sense, strategy=decomp_strategy, cache=cache
             )
             direct_soft = []
         else:
             z_mapping, hard_clauses, direct_soft = encode_term_bin(
                 term, problem, name2idx, vpool, f"z_bin_obj_t{t_idx}", lb_map,
-                for_objective=True, and_cache=and_cache, deadline=deadline
+                for_objective=True, and_cache=and_cache
             )
 
         for clause in hard_clauses:

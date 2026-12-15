@@ -55,9 +55,10 @@ def inspect(packages):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--install-missing', action='store_true')
+    parser.add_argument('--core-only', action='store_true', help='omit direct baseline solvers')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
-    packages = list(requirements(root / '02_jobs/requirements.txt'))
+    packages = list(requirements(root / '02_jobs' / ('requirements-core.txt' if args.core_only else 'requirements.txt')))
     packages += list(requirements(root / '03_sumup/requirements-analysis.txt'))
     print(f'当前 Python：{sys.executable}')
     missing, problems = inspect(packages)
@@ -66,7 +67,7 @@ def main():
         subprocess.run([sys.executable, '-m', 'pip', 'install', *missing], check=True)
         importlib.invalidate_caches()
         missing, problems = inspect(packages)
-    if not missing and not problems:
+    if not args.core_only and not missing and not problems:
         from pyscipopt import Model
         model = Model()
         scip = (model.getMajorVersion(), model.getMinorVersion(), model.getTechVersion())

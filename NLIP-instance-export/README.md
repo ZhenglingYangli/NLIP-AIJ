@@ -2,6 +2,18 @@
 
 本工具调用指定 NLIP-AIJ 仓库的编码器，将原始实例转换为 WCNF/CNF，并记录转换时间。常规模式只导出，不运行优化求解器。`aes-check` 另用 PySAT 的 SAT 求解器检查作者赋值能否扩展到完整公式，并回代原模型和目标。
 
+## NLIP 优化和两阶段交接
+
+单题入口在 `01_codes` 下运行 `python -m nlipsat instance.json --preset optimized --verify`。先设置 `NLIP_WMAXCDCL`。优化预设启用精确共享 BIN+D、变量域投影、区间编码、超额成本与后端超限硬化。通用预设 `mainline` 保留 RC2。
+
+在 `NLIP-instance-export` 中，`bash submit_shell.sh smoke optimized` 只生成 11 个家族的示例计划。多个家族复用同一小例。`optimized` 独立覆盖全部 729 个优化输入，不沿用旧 BIN+D 子集。默认 `all` 是旧配置，包含 SMT。两个矩阵分别生成、计时与汇总。
+
+第二阶段按 `encoding_results.csv` 选取 `ENCODED` 的 WCNF，使用 `bash run_wmaxcdcl.sh "$formula"`，其中 `formula` 是导出文件绝对路径。同目录保留 `job.json`、`result.json` 和 `recovery.pkl`，仅使用本项目可信批次。保留失败项及日志，避免只汇总成功任务。
+
+- `unsupported_backends` 记录已知不适用的后端。`hardening_candidates` 标出需尝试精确硬化的后端，仍须运行第二阶段。临时公式仅供求解，代价和原题验解使用原公式。
+- `solve-WMAXCDCL/result.json` 保存任务、版本、后端参数、状态、精确目标值、验解和时间。`total_wall_seconds = encode_wall_seconds + solve_wall_seconds`。求解时间包含入口初始化 `setup_seconds`、读入、必要的硬化和后端执行，不能重复相加。求解子进程预算扣除转换和初始化。验解时间 `verify_wall_seconds` 单列，限时 120 秒。
+- 原题验解证明返回赋值满足约束且目标值正确。最优性状态由后端报告。求解时只能使用与转换批次匹配的代码与选项。不同后端复用公式时分别计入完整编码时间。
+
 ## 文件
 
 | 文件 | 用途 |
@@ -16,7 +28,7 @@
 
 源码使用 `/scratch/scherif/NLIP/AIJ/repo`，数据使用 `/scratch/scherif/NLIP/benchmarks`。Python 依赖沿用原仓库的 `02_jobs/requirements-core.txt`。
 
-代码入口由 `NLIP_REPO` 指定，解释器由 `AIJ_PYTHON` 指定，数据根目录可用 `NLIP_BENCHMARK_ROOT` 覆盖。工具只读取指定仓库的核心、矩阵和资源监督代码，没有复制第二套编码算法，也不依赖会议目录、LRN 或筛选脚本。常规导出与 SCIP、Gurobi 及外部求解器安装相互独立。
+代码入口由 `NLIP_REPO` 指定，解释器由脚本的 `PYTHON` 指定，数据根目录可用 `NLIP_BENCHMARK_ROOT` 覆盖。工具只读取指定仓库的核心、矩阵和资源监督代码，没有复制第二套编码算法，也不依赖会议目录、LRN 或筛选脚本。常规导出与 SCIP、Gurobi 及外部求解器安装相互独立。
 
 879个输入的主批对应2,990份编码，加乘法节点共享消融309份，共3,299份。BIN+D覆盖353个输入。接口smoke共44份；AES检查OH／UNA／BIN／BIN+D四种配置，共24份。MatriCS小例44/44通过。AES完整检查20/24份编码成功且参考解检查通过；256support的四种编码在16 GiB下OOM。
 
@@ -79,6 +91,6 @@ AES 检查申请一个 `bigmem-amd` 独占节点、18个核、290G内存，每�
 
 Ubuntu 上 16 个小例转换全部通过，与直接调用原编码器的公式逐字节一致，并通过重新求解和原问题验解。计时、超时、内存超限及仅安装核心依赖的环境也已检查。这些是工具测试，正式性能记录在 MatriCS 上产生。
 
-本轮用一个新的高精度有理系数小模型验证参数从矩阵传入独立导出器，三种编码与直接调用核心的输出逐字节一致，新增参考解检查接口也均通过。完整 AES 的 MatriCS 检查仍待操作者执行。
+本轮用一个新的高精度有理系数小模型验证参数从矩阵传入独立导出器，三种编码与直接调用核心的输出逐字节一致，新增参考解检查接口也均通过。
 
 2026-12-07 的单实例接入检查覆盖16项，包括四个真实MaxSAT后端、CaDiCaL、OH／UNA／BIN、无解、原问题验解、剩余预算、进程树终止、内存限制和Shell路径传递。测试结果不计入正式性能记录。

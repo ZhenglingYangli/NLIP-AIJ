@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nlipsat"
-version = "0.2.0"
-description = "Python API wrapper for the NLIPSat research toolkit"
+version = "0.3.0.dev10+local3"
+description = "Bounded integer polynomial optimization with MaxSAT"
 requires-python = ">=3.9"
 dependencies = [
     "python-sat[pb]>=1.9.dev17",

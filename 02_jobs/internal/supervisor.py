@@ -87,7 +87,10 @@ def supervise(command, folder, limits, stop=None):
                 if termination:
                     kill_group(proc)
                     break
-                time.sleep(limits.get('poll_seconds', .05))
+                try:
+                    proc.wait(timeout=limits.get('poll_seconds', .05))
+                except subprocess.TimeoutExpired:
+                    pass
         finally:
             # An exited wrapper can leave an external solver running.
             kill_group(proc)

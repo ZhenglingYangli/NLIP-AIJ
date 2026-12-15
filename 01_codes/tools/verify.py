@@ -1,9 +1,7 @@
 """Check decoded witnesses in the original, unpreprocessed problem."""
 from fractions import Fraction
 
-
-def number(value):
-    return value if isinstance(value, Fraction) else Fraction(str(value))
+from .arithmetic import number
 
 
 def decode_assignment(assignment, encoding, name2idx, problem, vpool=None):
@@ -103,6 +101,10 @@ def verify_values(problem, values):
             raise ValueError(f'constraint {index} violated: {desc}')
     source_valid = check_original_smt(problem, values)
     objective = evaluate_polynomial(problem.get('objective', {}).get('terms', []), values)
+    for block in problem.get('objective', {}).get('factor_blocks', []) or []:
+        for r in block['residuals']:
+            residual = number(r.get('constant', 0)) + sum(number(c)*values[n] for n,c in r['coefficients'].items())
+            objective += number(r.get('weight', 1))*residual**2
     return objective, checks, source_valid
 
 
@@ -137,8 +139,6 @@ def verify_solution(problem, result, encoding, vpool=None):
             if not matches:
                 raise ValueError(f'objective mismatch: computed={computed}, reported={reported}')
         report['valid'] = True
-    except TimeoutError:
-        raise
     except Exception as exc:
         report['errors'].append(str(exc))
     return report['valid'], report

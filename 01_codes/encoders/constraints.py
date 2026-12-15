@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 
 from typing import Dict, Any, List, Tuple
-from pysat.formula import WCNF, IDPool
-from pysat.pb import PBEnc
+from pysat.formula import IDPool
+from pysat.pb import EncType, PBEnc
 
-from .indicators import constraint_indicators, _check_deadline
-from .binary import encode_polynomial_bin
+from .indicators import _check_deadline, constraint_indicators
+from .binary import encode_polynomial_bin, product_literal, should_decompose
 
 
 def _bit_count_compat(x: int) -> int:
@@ -21,89 +21,34 @@ def _linearize_binary_quadratic_constraint(
     vpool: IDPool,
     constr_idx: int,
     encoding: str = 'BIN',
-    global_product_cache: Dict[Tuple[int, int], int] = None,
-    deadline: float = 0.0
+    global_product_cache: Dict[Tuple[int, int], int] = None
 ) -> Tuple[bool, List[int], List[int], List[List[int]]]:
-    if not terms:
-        return False, [], [], []
-
-    all_binary = True
-    for t in terms:
-        _check_deadline(deadline)
-        vs = t.get('vars', {}) or {}
-        for vn, p in vs.items():
-            p = int(p)
-            if p == 0:
-                continue
-            info = variables.get(vn)
-            if info is None:
-                all_binary = False
-                break
-            lb = int(info.get('lb', 0))
-            ub = int(info.get('ub', 0))
-            if lb != 0 or ub != 1:
-                all_binary = False
-                break
-        if not all_binary:
-            break
-
-    if not all_binary:
-        return False, [], [], []
-
-    # Decide whether the entire constraint supports this path before publishing
-    # any product in the shared cache: a later fallback discards local clauses.
-    for t in terms:
-        _check_deadline(deadline)
-        if sum(p > 0 for p in t.get('vars', {}).values()) > 2:
+    """Validate the entire row before publishing products in the shared cache."""
+    active = []
+    for term in terms:
+        names = [name for name, power in (term.get('vars') or {}).items() if int(power) > 0]
+        if len(names) > 2:
             return False, [], [], []
+        for name in names:
+            info = variables.get(name)
+            if not info or int(info.get('lb', 0)) != 0 or int(info.get('ub', 0)) != 1:
+                return False, [], [], []
+        weight = int(term.get('c', 0))
+        if weight and names:
+            active.append((names, weight))
+    if not active:
+        return False, [], [], []
 
-    # BIN encoding: x_q@0 (bit 0) = variable value for binary {0,1}
-    # OH encoding:  x_q@1 (indicator for value 1) = variable value
-    # UNA encoding: x_q@1 (indicator for value >= 1) = variable value
     bit_idx = 0 if encoding == 'BIN' else 1
-    x_fn = lambda q: vpool.id(f'x_{q}@{bit_idx}')
-
-    pb_lits = []
-    pb_weights = []
-    hard_clauses = []
-    product_cache = global_product_cache if global_product_cache is not None else {}
-
-    for t in terms:
-        _check_deadline(deadline)
-        c_val = int(t.get('c', 0))
-        if c_val == 0:
-            continue
-        vs = t.get('vars', {}) or {}
-        active_vars = [(vn, int(p)) for vn, p in vs.items() if int(p) > 0]
-
-        if len(active_vars) == 0:
-            continue
-        elif len(active_vars) == 1:
-            vn, p = active_vars[0]
-            pb_lits.append(x_fn(name2idx[vn]))
-            pb_weights.append(c_val)
-        elif len(active_vars) == 2:
-            (vn1, p1), (vn2, p2) = active_vars
-            x1 = x_fn(name2idx[vn1])
-            x2 = x_fn(name2idx[vn2])
-            cache_key = (min(x1, x2), max(x1, x2))
-
-            if cache_key in product_cache:
-                z = product_cache[cache_key]
-            else:
-                # Use a stable name based on input literals so we can safely share
-                # (x_i AND x_j) across constraints when global_product_cache is provided.
-                z = vpool.id(f'z_lin_{cache_key[0]}_{cache_key[1]}')
-                hard_clauses.append([-z, x1])
-                hard_clauses.append([-z, x2])
-                hard_clauses.append([z, -x1, -x2])
-                product_cache[cache_key] = z
-
-            pb_lits.append(z)
-            pb_weights.append(c_val)
-        else:
-            return False, [], [], []
-
+    pb_lits, pb_weights, hard_clauses = [], [], []
+    cache = global_product_cache if global_product_cache is not None else {}
+    for names, weight in active:
+        lit = vpool.id(f'x_{name2idx[names[0]]}@{bit_idx}')
+        if len(names) == 2:
+            other = vpool.id(f'x_{name2idx[names[1]]}@{bit_idx}')
+            lit = product_literal(lit, other, vpool, cache, hard_clauses.append)
+        pb_lits.append(lit)
+        pb_weights.append(weight)
     return True, pb_lits, pb_weights, hard_clauses
 
 
@@ -117,10 +62,8 @@ def _encode_polynomial_bin_mixed_decomp(
     and_cache: Dict = None,
     decomp_threshold: int = 3,
     decomp_strategy: str = "sequential",
-    decomp_cache=None,
-    deadline: float = 0.0
+    decomp_cache=None
 ) -> Tuple[Dict, List[List[int]]]:
-    import math
     from .decomposition import encode_term_decomp
     from .binary import encode_term_bin
 
@@ -129,29 +72,18 @@ def _encode_polynomial_bin_mixed_decomp(
 
     for t_idx, term in enumerate(terms):
         tv = term.get('vars', {}) or {}
-        degree = sum(int(p) for p in tv.values())
 
-        use_decomp_for_term = degree >= decomp_threshold
-        if not use_decomp_for_term and degree >= 2 and len(tv) >= 2:
-            bit_product = 1
-            for vn, p in tv.items():
-                ub = int(problem['variables'][vn]['ub'])
-                nb = max(1, ub.bit_length())
-                bit_product *= nb ** int(p)
-            if bit_product > 256:
-                use_decomp_for_term = True
-
-        if use_decomp_for_term:
+        if should_decompose(tv, problem, decomp_threshold):
             z_map, hard = encode_term_decomp(
                 term, problem, name2idx, vpool,
                 f"{z_prefix}_decomp_t{t_idx}", lb_map,
-                sense=0, strategy=decomp_strategy, cache=decomp_cache, deadline=deadline
+                sense=0, strategy=decomp_strategy, cache=decomp_cache
             )
         else:
             z_map, hard, _ = encode_term_bin(
                 term, problem, name2idx, vpool,
                 f"{z_prefix}_t{t_idx}", lb_map,
-                for_objective=False, and_cache=and_cache, deadline=deadline
+                for_objective=False, and_cache=and_cache
             )
 
         for key, val in z_map.items():
@@ -174,9 +106,9 @@ def encode_constraint(
     use_decomp: bool = False,
     decomp_threshold: int = 3,
     decomp_strategy: str = "sequential",
-    decomp_cache=None
+    decomp_cache=None,
+    prefer_bdd=False,
 ) -> List[List[int]]:
-    _check_deadline(deadline)
     # Support both 'terms'/'lhs' and 'rel'/'sense' field names
     terms = constraint.get('terms', constraint.get('lhs', []))
     rel = constraint.get('rel', constraint.get('sense', '<='))
@@ -207,7 +139,7 @@ def encode_constraint(
         lin_prod_cache = and_cache.setdefault('_lin_prod_cache', {})
     success, lin_lits, lin_weights, lin_hard = _linearize_binary_quadratic_constraint(
         terms, variables, name2idx, vpool, constr_idx, encoding=encoding,
-        global_product_cache=lin_prod_cache, deadline=deadline
+        global_product_cache=lin_prod_cache
     )
     if success and lin_lits:
         hard_clauses = lin_hard
@@ -217,12 +149,11 @@ def encode_constraint(
                                      force_adder=False, deadline=deadline)
 
     if encoding in ('OH', 'UNA'):
-        pb_lits, pb_weights, hard_clauses = constraint_indicators(
+        lits, weights, hard = constraint_indicators(
             terms, problem, name2idx, vpool, encoding, lb_map, deadline
         )
-        # Keep the existing exact-adder policy for wide indicator sums.
-        return _encode_pb_constraint(pb_lits, pb_weights, rhs, rel, vpool, hard_clauses,
-                                     force_adder=len(pb_lits) > 10, deadline=deadline)
+        return _encode_pb_constraint(lits, weights, rhs, rel, vpool, hard, deadline=deadline,
+                                     force_adder=len(lits) > 10 and not prefer_bdd, prefer_bdd=prefer_bdd)
 
     z_prefix = f"z_{encoding.lower()}_constr{constr_idx}"
     if encoding == 'BIN' and use_decomp:
@@ -231,12 +162,12 @@ def encode_constraint(
             and_cache=and_cache,
             decomp_threshold=decomp_threshold,
             decomp_strategy=decomp_strategy,
-            decomp_cache=decomp_cache, deadline=deadline
+            decomp_cache=decomp_cache
         )
     elif encoding == 'BIN':
         z_mapping, hard_clauses, _ = encode_polynomial_bin(
             terms, problem, name2idx, vpool, z_prefix, lb_map,
-            external_and_cache=and_cache, deadline=deadline
+            external_and_cache=and_cache
         )
     else:
         raise ValueError(f"Unknown encoding: {encoding}")
@@ -246,13 +177,12 @@ def encode_constraint(
     pb_weights = []
 
     for _, (z_var, value) in z_mapping.items():
-        _check_deadline(deadline)
         val = int(value)
         if val != 0:
             pb_lits.append(z_var)
             pb_weights.append(val)
 
-    del z_mapping
+
     return _encode_pb_constraint(pb_lits, pb_weights, rhs, rel, vpool, hard_clauses,
                                  deadline=deadline)
 
@@ -265,148 +195,59 @@ def _encode_pb_constraint(
     vpool: IDPool,
     hard_clauses: List[List[int]],
     force_adder: bool = False,
-    deadline: float = 0.0
+    deadline: float = 0.0,
+    prefer_bdd: bool = False,
 ) -> List[List[int]]:
     """Encode a pseudo-Boolean constraint into SAT clauses."""
-    _check_deadline(deadline)
     from math import gcd
     from functools import reduce
 
-    if rel == '<=':
-        bound = rhs
-    elif rel == '<':
-        bound = rhs - 1
-    elif rel == '>=':
-        bound = rhs
-    elif rel == '>':
-        bound = rhs + 1
-    elif rel in ('=', '=='):
-        bound = rhs
-    else:
+    _check_deadline(deadline)
+    if rel not in ('<=', '<', '>=', '>', '=', '=='):
         raise ValueError(f"Unknown relation: {rel}")
-
-    if bound < 0:
-        all_nonneg = all(w >= 0 for w in pb_weights)
-        if rel in ('<=', '<'):
-            if all_nonneg:
-                hard_clauses.append([])
-                return hard_clauses
-        elif rel in ('>=', '>'):
-            if all_nonneg:
-                return hard_clauses
-        elif rel in ('=', '=='):
-            if all_nonneg:
-                hard_clauses.append([])
-                return hard_clauses
-
+    bound = rhs + (rel == '>') - (rel == '<')
+    # With signed weights the possible sum lies in [min_sum, max_sum].
     min_sum = sum(w for w in pb_weights if w < 0)
     max_sum = sum(w for w in pb_weights if w > 0)
-
     if rel in ('<=', '<'):
         if bound >= max_sum:
-            return hard_clauses
-        if bound < min_sum:
-            hard_clauses.append([])
             return hard_clauses
     elif rel in ('>=', '>'):
         if bound <= min_sum:
             return hard_clauses
-        if bound > max_sum:
-            hard_clauses.append([])
-            return hard_clauses
-    elif rel in ('=', '=='):
-        if bound < min_sum or bound > max_sum:
-            hard_clauses.append([])
-            return hard_clauses
+    if not min_sum <= bound <= max_sum:
+        hard_clauses.append([])
+        return hard_clauses
 
-    norm_lits = list(pb_lits)
-    norm_weights = list(pb_weights)
-    norm_bound = bound
-    has_negative = any(w < 0 for w in norm_weights)
-    if has_negative:
-        for i in range(len(norm_weights)):
-            if norm_weights[i] < 0:
-                norm_bound -= norm_weights[i]
-                norm_weights[i] = -norm_weights[i]
-                norm_lits[i] = -norm_lits[i]
+    # Replace -w*x by w*(1-x)-w, then divide by the common factor.
+    norm_lits = [lit if w >= 0 else -lit for lit, w in zip(pb_lits, pb_weights)]
+    norm_weights = [abs(w) for w in pb_weights]
+    norm_bound = bound - min_sum
+    g = reduce(gcd, norm_weights, norm_bound)
+    if g > 1:
+        norm_weights = [w // g for w in norm_weights]
+        norm_bound //= g
 
-    if norm_bound < 0:
-        if rel in ('<=', '<'):
-            hard_clauses.append([])
-            return hard_clauses
-        elif rel in ('>=', '>'):
-            return hard_clauses
-        elif rel in ('=', '=='):
-            hard_clauses.append([])
-            return hard_clauses
-
-    # GCD normalization to reduce PB encoding complexity
-    all_vals = [abs(w) for w in norm_weights if w != 0]
-    if all_vals and abs(norm_bound) > 0:
-        all_vals.append(abs(norm_bound))
-    if all_vals:
-        g = reduce(gcd, all_vals)
-        if g > 1:
-            norm_weights = [w // g for w in norm_weights]
-            if rel in ('<=', '<'):
-                norm_bound = norm_bound // g
-            elif rel in ('>=', '>'):
-                import math
-                norm_bound = -(-norm_bound // g)
-            elif rel in ('=', '=='):
-                if norm_bound % g != 0:
-                    hard_clauses.append([])
-                    return hard_clauses
-                norm_bound = norm_bound // g
-
-    # Use adder-based encoding for large PB constraints to avoid BDD blowup.
-    # PBEnc runs in C and cannot be interrupted by Python signal handlers,
-    # so we proactively use the adder for any large PB constraint or when
-    # approaching the encoding deadline.
-    import time as _time
+    # Avoid a potentially large BDD. Estimate adder cost only for wide weights.
     max_sum = sum(norm_weights)
-    if max_sum < 0:
-        max_sum = 0
-    # Proxy for PBEnc (BDD) complexity: depends on (n, bound) but also worsens
-    # when weights make the reachable sum space wide. A robust cheap proxy is
-    # n * min(bound, max_sum-bound), plus a separate guard for huge weight bit-width.
-    slack = norm_bound
-    if max_sum >= 0:
-        slack = min(norm_bound, max_sum - norm_bound) if max_sum >= norm_bound else norm_bound
-    bdd_proxy = len(norm_lits) * max(0, slack)
-    # Proxy for adder size: roughly proportional to (sum popcount(weights) + n) * num_bits.
-    num_bits = (max_sum.bit_length() if max_sum > 0 else 1)
-    popcount_sum = 0
-    for w in norm_weights:
-        if w > 0:
-            popcount_sum += _bit_count_compat(int(w))
-    adder_proxy = (popcount_sum + len(norm_lits)) * num_bits
-    use_adder = False
-    if any(w > 2**63 - 1 for w in norm_weights) or max_sum > 2**63 - 1:
-        use_adder = True
-    elif force_adder:
-        use_adder = True
-    elif deadline > 0 and deadline - _time.time() < 1.0:
-        use_adder = True
-    elif len(norm_lits) > 10:
-        # Prefer adder when PBEnc is likely to blow up, or when weights are huge
-        # (BDD tends to get unstable and is non-interruptible in C).
-        if bdd_proxy > 500_000:
-            use_adder = True
-        elif num_bits > 32 and adder_proxy > 200_000:
-            use_adder = True
+    use_adder = force_adder or max_sum > 2**63 - 1
+    if not use_adder and len(norm_lits) > 10:
+        slack = min(norm_bound, max_sum - norm_bound)
+        use_adder = len(norm_lits) * slack > 500_000
+        if not use_adder and max_sum.bit_length() > 32:
+            bits = sum(_bit_count_compat(w) for w in norm_weights)
+            use_adder = (bits + len(norm_lits)) * max_sum.bit_length() > 200_000
     if use_adder:
-        adder_clauses = _encode_pb_adder(norm_lits, norm_weights, norm_bound, rel, vpool, deadline=deadline)
+        adder_clauses = _encode_pb_adder(norm_lits, norm_weights, norm_bound, rel, vpool)
         if adder_clauses is not None:
             hard_clauses.extend(adder_clauses)
             return hard_clauses
 
-    if rel in ('<=', '<'):
-        cnf = PBEnc.leq(lits=norm_lits, weights=norm_weights, bound=norm_bound, vpool=vpool)
-    elif rel in ('>=', '>'):
-        cnf = PBEnc.geq(lits=norm_lits, weights=norm_weights, bound=norm_bound, vpool=vpool)
-    elif rel in ('=', '=='):
-        cnf = PBEnc.equals(lits=norm_lits, weights=norm_weights, bound=norm_bound, vpool=vpool)
+    # Long OH rows may expand into millions of clauses with automatic PB selection.
+    # The adder guard above bounds the decision diagram's state estimate.
+    encoder = EncType.bdd if prefer_bdd and len(norm_lits) > 10 else EncType.best
+    make = PBEnc.leq if rel.startswith('<') else PBEnc.geq if rel.startswith('>') else PBEnc.equals
+    cnf = make(lits=norm_lits, weights=norm_weights, bound=norm_bound, vpool=vpool, encoding=encoder)
 
     hard_clauses.extend(cnf.clauses)
 
@@ -418,23 +259,21 @@ def _encode_pb_adder(
     weights: List[int],
     bound: int,
     rel: str,
-    vpool: IDPool,
-    deadline: float = 0.0
+    vpool: IDPool
 ) -> List[List[int]]:
 
-    _check_deadline(deadline)
     if rel in ('<=', '<'):
-        return _encode_pb_adder_leq(lits, weights, bound, vpool, deadline=deadline)
+        return _encode_pb_adder_leq(lits, weights, bound, vpool)
     elif rel in ('>=', '>'):
         flipped_lits = [-l for l in lits]
         new_bound = sum(weights) - bound
         if new_bound < 0:
             return [[]]
-        return _encode_pb_adder_leq(flipped_lits, weights, new_bound, vpool, deadline=deadline)
+        return _encode_pb_adder_leq(flipped_lits, weights, new_bound, vpool)
     elif rel in ('=', '=='):
         # Share one exact sum and fix its output bits. Two independent
         # inequality circuits hide low-bit equalities from unit propagation.
-        return _encode_pb_adder_leq(lits, weights, bound, vpool, exact=True, deadline=deadline)
+        return _encode_pb_adder_leq(lits, weights, bound, vpool, exact=True)
     return None
 
 
@@ -443,12 +282,10 @@ def _encode_pb_adder_leq(
     weights: List[int],
     bound: int,
     vpool: IDPool,
-    exact: bool = False,
-    deadline: float = 0.0
+    exact: bool = False
 ) -> List[List[int]]:
     """Encode a weighted sum <= bound, or = bound when exact is true."""
-    _check_deadline(deadline)
-    import math
+    from .decomposition import _fa_clauses, _ha_clauses
 
     n = len(lits)
     if bound < 0:
@@ -462,107 +299,26 @@ def _encode_pb_adder_leq(
     num_bits = max(1, max_sum.bit_length())
     clauses = []
 
-    # Internal gates are fresh and never decoded. Keep only the domain
-    # literals in the recovery map, not a name for every adder wire.
-    def full_adder(a, b, cin, vpool):
-        cls = []
-        inputs = [x for x in [a, b, cin] if x is not None]
-
-        if len(inputs) == 0:
-            return None, None, []
-        if len(inputs) == 1:
-            return inputs[0], None, []
-        if len(inputs) == 2:
-            s = vpool.id()
-            c = vpool.id()
-            x, y = inputs
-            # s = x XOR y
-            cls.append([-x, -y, -s])
-            cls.append([x, y, -s])
-            cls.append([-x, y, s])
-            cls.append([x, -y, s])
-            # c = x AND y
-            cls.append([-c, x])
-            cls.append([-c, y])
-            cls.append([c, -x, -y])
-            return s, c, cls
-
-        x, y, z = a, b, cin
-        s = vpool.id()
-        c = vpool.id()
-        # s = x XOR y XOR z
-        cls.append([x, y, z, -s])
-        cls.append([x, -y, -z, -s])
-        cls.append([-x, y, -z, -s])
-        cls.append([-x, -y, z, -s])
-        cls.append([-x, -y, -z, s])
-        cls.append([-x, y, z, s])
-        cls.append([x, -y, z, s])
-        cls.append([x, y, -z, s])
-        # c = majority(x, y, z)
-        cls.append([-c, x, y])
-        cls.append([-c, x, z])
-        cls.append([-c, y, z])
-        cls.append([c, -x, -y])
-        cls.append([c, -x, -z])
-        cls.append([c, -y, -z])
-        return s, c, cls
-
-    # Create bit representations for each weighted literal
-    bit_columns = [[] for _ in range(num_bits)]
-
-    for i, (lit, w) in enumerate(zip(lits, weights)):
-        _check_deadline(deadline)
-        for b in range(num_bits):
-            if (w >> b) & 1:
-                bit_columns[b].append(lit)
-
-    # Reduce columns using 3:2 compressors (Wallace tree)
-    max_iters = n * 2
-
-    for iteration in range(max_iters):
-        any_reduced = False
-        for b in range(len(bit_columns)):
-            _check_deadline(deadline)
-            while len(bit_columns[b]) >= 3:
-                _check_deadline(deadline)
-                a = bit_columns[b].pop()
-                bb = bit_columns[b].pop()
-                c = bit_columns[b].pop()
-                s, cout, cls = full_adder(a, bb, c, vpool)
-                clauses.extend(cls)
-                if s is not None:
-                    bit_columns[b].append(s)
-                if cout is not None:
-                    if b + 1 >= len(bit_columns):
-                        bit_columns.extend([[] for _ in range(b + 2 - len(bit_columns))])
-                    bit_columns[b + 1].append(cout)
-                any_reduced = True
-
-            while len(bit_columns[b]) == 2:
-                _check_deadline(deadline)
-                a = bit_columns[b].pop()
-                bb = bit_columns[b].pop()
-                s, cout, cls = full_adder(a, bb, None, vpool)
-                clauses.extend(cls)
-                if s is not None:
-                    bit_columns[b].append(s)
-                if cout is not None:
-                    if b + 1 >= len(bit_columns):
-                        bit_columns.extend([[] for _ in range(b + 2 - len(bit_columns))])
-                    bit_columns[b + 1].append(cout)
-                any_reduced = True
-
-        if not any_reduced:
-            break
-
-    # Extract final sum bits
-    sum_bits = []
-    for b in range(len(bit_columns)):
-        if bit_columns[b]:
-            sum_bits.append((b, bit_columns[b][0]))
-        else:
-            sum_bits.append((b, None))
+    # Carry only goes to the next column. The sum of all weights bounds
+    # the total bit mass, so no carry can leave the highest column.
+    columns = [[] for _ in range(num_bits)]
+    for lit, weight in zip(lits, weights):
+        while weight:
+            bit = weight & -weight
+            columns[bit.bit_length() - 1].append(lit)
+            weight -= bit
+    for b, column in enumerate(columns):
+        while len(column) >= 2:
+            a, other = column.pop(), column.pop()
+            prefix = f'_pb_{vpool.top}'
+            if column:
+                digit, carry, gates = _fa_clauses(a, other, column.pop(), vpool, prefix)
+            else:
+                digit, carry, gates = _ha_clauses(a, other, vpool, prefix)
+            clauses.extend(gates)
+            column.append(digit)
+            columns[b + 1].append(carry)
+    sum_bits = [(b, col[0] if col else None) for b, col in enumerate(columns)]
 
     if exact:
         for b, literal in sum_bits:
@@ -584,11 +340,6 @@ def _encode_pb_adder_leq(
     sum_bit_map = {b: lit for b, lit in sum_bits if lit is not None}
     max_sum_bit = max((b for b, lit in sum_bits if lit is not None), default=-1)
 
-    # Overflow bits must be 0
-    for b, s_lit in sum_bits:
-        if s_lit is not None and b > num_bits + 2:
-            clauses.append([-s_lit])
-
     bound_msb = bound.bit_length() - 1 if bound > 0 else -1
     max_bit = max(max_sum_bit, bound_msb)
 
@@ -599,7 +350,6 @@ def _encode_pb_adder_leq(
     active = None  # None means "always active" (true)
 
     for b in range(max_bit, -1, -1):
-        _check_deadline(deadline)
         bound_bit = (bound >> b) & 1
         s_lit = sum_bit_map.get(b)
 
@@ -623,13 +373,93 @@ def _encode_pb_adder_leq(
                 if active is None:
                     active = s_lit  # active = sum_b (if sum_b=1, still equal; if 0, lt)
                 else:
-                    new_active = vpool.id()
+                    new_active = vpool.id(f'_cmp_a_{vpool.top}_{b}')
                     # new_active = active AND sum_b
                     clauses.append([-new_active, active])
                     clauses.append([-new_active, s_lit])
                     clauses.append([new_active, -active, -s_lit])
                     active = new_active
 
+    return clauses
+
+
+def _interval_clauses(row, problem, name2idx, vpool, encoding, deadline):
+    """Replace a small nonlinear inequality by guarded intervals on one variable.
+
+    Each assignment to the other variables leaves a convex integer quadratic or
+    a linear inequality. None requests the ordinary PB encoding, [] is true.
+    """
+    from itertools import product
+    from math import prod
+    from tools.arithmetic import bound_clauses
+    from tools.projection import quadratic_interval
+
+    rel = row.get('rel')
+    if rel not in ('<=', '>=', '<', '>'):
+        return None
+    sign = 1 if rel.startswith('<') else -1
+    terms = [(sign*t['c'], t['vars']) for t in row['terms']]
+    if not any(sum(p.values()) > 1 for _, p in terms):
+        return None
+    names = sorted({v for _, p in terms for v in p})
+    upper = {v: problem['variables'][v]['ub'] for v in names}
+    # Restrict to small tables and constant nonnegative quadratic coefficients.
+    for target in sorted(names, key=upper.get, reverse=True):
+        if upper[target] > 1 and all(p.get(target, 0) <= 1 or (p == {target: 2} and c >= 0)
+                                     for c, p in terms):
+            break
+    else:
+        return None
+    others = [v for v in names if v != target and upper[v]]
+    count = prod(upper[v]+1 for v in others)
+    if count > 8192 or (encoding == 'OH' and count*(upper[target]+1) > 100_000):
+        return None
+
+    def literal(v, i):
+        return vpool.id(f'x_{name2idx[v]}@{i}')
+
+    def mismatch(v, value):
+        if encoding == 'OH':
+            return [-literal(v, value)]
+        if encoding == 'UNA':
+            return ([-literal(v, value)] if value else []) + (
+                [literal(v, value+1)] if value < upper[v] else [])
+        return [(-1 if value >> i & 1 else 1)*literal(v, i)
+                for i in range(upper[v].bit_length())]
+
+    end = upper[target]
+    bits = [literal(target, i) for i in range(end.bit_length())] if encoding == 'BIN' else []
+    constant = -sign*row['rhs'] + (rel in ('<', '>'))
+    clauses = []
+    for index, values in enumerate(product(*(range(upper[v]+1) for v in others))):
+        if index % 256 == 0:
+            _check_deadline(deadline)
+        point = dict(zip(others, values))
+        coeff = [constant, 0, 0]
+        for c, powers in terms:
+            for v, k in powers.items():
+                if v != target:
+                    c *= point.get(v, 0)**k
+            coeff[powers.get(target, 0)] += c
+        lo, hi = quadratic_interval(coeff[2], coeff[1], coeff[0], 0, end)
+        if lo == 0 and hi == end:
+            continue
+        guard = [lit for v in others for lit in mismatch(v, point[v])]
+        if lo > hi:
+            clauses.append(guard)
+        elif encoding == 'OH':
+            clauses.append(guard + [literal(target, i) for i in range(lo, hi+1)])
+        elif encoding == 'UNA':
+            if lo:
+                clauses.append(guard + [literal(target, lo)])
+            if hi < end:
+                clauses.append(guard + [-literal(target, hi+1)])
+        else:
+            if hi < end:
+                clauses.extend(guard+c for c in bound_clauses(bits, hi))
+            if lo:
+                complement = (1 << len(bits))-1-lo
+                clauses.extend(guard+c for c in bound_clauses([-b for b in bits], complement))
     return clauses
 
 
@@ -645,7 +475,8 @@ def encode_all_constraints(
     decomp_threshold: int = 3,
     decomp_strategy: str = "sequential",
     decomp_shared: bool = True,
-    decomposition_stats: Dict = None
+    decomposition_stats: Dict = None,
+    interval_rows: bool = False,
 ) -> List[List[int]]:
     all_clauses = []
 
@@ -656,24 +487,21 @@ def encode_all_constraints(
 
     for idx, constraint in enumerate(problem.get('constraints', [])):
         _check_deadline(deadline)
-        if constraint.get('type') == 'disjunction':
-            clauses = _encode_disjunction(
-                constraint, problem, name2idx, vpool, encoding, idx, lb_map,
-                and_cache=and_cache, deadline=deadline,
-                use_decomp=use_decomp,
-                decomp_threshold=decomp_threshold,
-                decomp_strategy=decomp_strategy,
-                decomp_cache=decomp_cache
-            )
-        else:
-            clauses = encode_constraint(
-                constraint, problem, name2idx, vpool, encoding, idx, lb_map,
-                and_cache=and_cache, deadline=deadline,
-                use_decomp=use_decomp,
-                decomp_threshold=decomp_threshold,
-                decomp_strategy=decomp_strategy,
-                decomp_cache=decomp_cache
-            )
+        disjunction = constraint.get('type') == 'disjunction'
+        if interval_rows and not disjunction:
+            direct = _interval_clauses(constraint, problem, name2idx, vpool, encoding, deadline)
+            if direct is not None:
+                all_clauses.extend(direct)
+                if decomposition_stats is not None:
+                    decomposition_stats['interval_rows'] = decomposition_stats.get('interval_rows', 0) + 1
+                continue
+        encode = _encode_disjunction if disjunction else encode_constraint
+        options = {'prefer_bdd': True} if interval_rows and encoding == 'OH' and not disjunction else {}
+        clauses = encode(
+            constraint, problem, name2idx, vpool, encoding, idx, lb_map,
+            and_cache=and_cache, deadline=deadline, use_decomp=use_decomp,
+            decomp_threshold=decomp_threshold, decomp_strategy=decomp_strategy,
+            decomp_cache=decomp_cache, **options)
         all_clauses.extend(clauses)
 
     if decomp_cache is not None:
@@ -716,7 +544,6 @@ def _encode_disjunction(
     indicator_lits: List[int] = []
 
     for branch_idx, branch in enumerate(branches):
-        _check_deadline(deadline)
         indicator = vpool.id(f'_disj_{constr_idx}_{branch_idx}')
         indicator_lits.append(indicator)
 
