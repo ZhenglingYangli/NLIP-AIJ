@@ -23,7 +23,9 @@ HERE = Path(__file__).resolve().parent
 
 
 def write_json(path, value):
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    tmp = path.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    tmp.replace(path)
 
 
 def attach(repo):
@@ -35,6 +37,11 @@ def attach(repo):
         sys.path.insert(0, str(code / 'codes'))
     sys.path[:0] = [str(code), str(jobs)]
     return jobs
+
+
+def revision(repo):
+    if (repo / '.git').exists():
+        return subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
 
 
 def load_recovery(path):
@@ -60,9 +67,37 @@ def recover_objective(formula, recovery, cost):
     return alpha * cost + beta
 
 
+ENCODINGS = ('oh', 'una', 'bin', 'bin-d')
+
+
+def variants(method, matrix, encodings):
+    """Keep the frozen BIN+D identifier; change only the selected representation."""
+    options = method.get('options', {})
+    if matrix not in ('optimized', 'control', 'paired'):
+        name = method['encoding'].lower()
+        if options.get('use_decomposition'):
+            name += '-d' if options.get('decomp_shared', True) else '-d-unshared'
+        yield name, method['encoding'], options
+        return
+    if not options.get('excess_cost'):
+        raise ValueError('optimized requires the matching NLIPSat core and job generator')
+    for name in encodings or (('bin-d',) if matrix == 'optimized' else ENCODINGS):
+        encoding = name.split('-')[0].upper()
+        opts = dict(options, encoding=encoding, use_decomposition=name == 'bin-d')
+        if matrix != 'optimized':
+            yield 'control-' + name, encoding, dict(opts, project_bounds=False,
+                                                   interval_rows=False, excess_cost=False)
+        if matrix != 'control':
+            yield 'optimized' if name == 'bin-d' else 'optimized-' + name, encoding, opts
+
+
 def prepare(a):
-    if a.profile == 'aes-check' and a.matrix == 'optimized':
+    if a.profile == 'pilot' and not a.families:
+        raise ValueError('Select the pilot families explicitly')
+    if a.profile == 'aes-check' and a.matrix in ('optimized', 'control', 'paired'):
         raise ValueError('aes-check uses the original four encodings, not the optimized matrix')
+    if a.encodings and a.matrix not in ('optimized', 'control', 'paired'):
+        raise ValueError('--encodings requires --matrix optimized, control or paired')
     jobs = attach(a.repo)
     from internal.experiment import load_config, make_jobs
     config = load_config(jobs / 'config.json')
@@ -75,24 +110,19 @@ def prepare(a):
     families = ['aes'] if a.profile == 'aes-check' else (a.families or list(config['families']))
     tasks = {}
     for matrix in matrices:
-        for job in make_jobs(config, 'smoke' if a.profile == 'smoke' else 'formal', matrix, families):
+        source_matrix = 'optimized' if matrix in ('paired', 'control') else matrix
+        for job in make_jobs(config, 'smoke' if a.profile == 'smoke' else 'formal', source_matrix, families):
             method = job['method']
             if 'encoding' not in method:
                 continue  # Direct baselines do not consume exported formulas.
-            variant = method['encoding'].lower()
-            if method.get('options', {}).get('use_decomposition'):
-                variant += '-d' if method['options'].get('decomp_shared', True) else '-d-unshared'
-            if matrix == 'optimized':
-                if not method.get('options', {}).get('excess_cost'):
-                    raise ValueError('optimized requires the matching NLIPSat core and job generator')
-                variant = 'optimized'
-            identifier = '/'.join([job['family'], variant, Path(job['input']).stem])
-            task = dict(id=identifier, family=job['family'], input=job['input'],
-                        task=job['task'], encoding=method['encoding'], options=method.get('options', {}),
-                        variant=variant, k=job.get('k'), matrix=matrix)
-            if identifier in tasks and tasks[identifier] != task:
-                raise ValueError('inconsistent shared encoding: ' + identifier)
-            tasks[identifier] = task
+            for variant, encoding, options in variants(method, matrix, a.encodings):
+                identifier = '/'.join([job['family'], variant, Path(job['input']).stem])
+                task = dict(id=identifier, family=job['family'], input=job['input'],
+                            task=job['task'], encoding=encoding, options=options,
+                            variant=variant, k=job.get('k'), matrix=matrix)
+                if identifier in tasks and tasks[identifier] != task:
+                    raise ValueError('inconsistent shared encoding: ' + identifier)
+                tasks[identifier] = task
     if not tasks or min(a.seconds, a.memory_gib, a.workers) <= 0:
         raise ValueError('nonempty task list and positive budgets/workers required')
     if a.job_memory_gib < a.workers * a.memory_gib + 1:
@@ -103,17 +133,31 @@ def prepare(a):
                 matrix='main' if a.profile == 'aes-check' else a.matrix, seconds=a.seconds, memory_gib=a.memory_gib,
                 workers=a.workers, partition=a.partition, job_memory_gib=a.job_memory_gib,
                 tasks=list(tasks.values()), created=datetime.now().isoformat(),
-                core_commit=(subprocess.check_output(['git', '-C', str(a.repo), 'rev-parse', 'HEAD'], text=True).strip()
-                             if (a.repo / '.git').exists() else None))
+                core_commit=revision(a.repo))
     write_json(batch / 'plan.json', plan)
-    hours = int(((len(tasks) + a.workers - 1) // a.workers) * a.seconds // 3600) + 2
-    if a.partition == 'bigmem-amd' and hours > 240:
+    if a.profile == 'pilot':
+        print(f'Prepared {len(tasks)} pilot tasks in {batch}')
+        return  # Run inside the calibration allocation, without changing submit_all.sh.
+    write_submission(batch, plan, a.env_commands)
+    (HERE / 'submit_all.sh').write_text('#!/usr/bin/env bash\nexec bash ' + shlex.quote(str(batch / 'submit.sh')) + '\n')
+    print(json.dumps({'profile':a.profile, 'matrix':a.matrix, 'formulas':len(tasks),
+                     'by_family':dict(Counter(t['family'] for t in tasks.values())), 'batch':str(batch)}, indent=2))
+    print('Prepared only. Submit with: bash submit_all.sh')
+
+
+def write_submission(batch, plan, env_commands, entry='convert_instances.py'):
+    """Prepare a single-node Slurm command without submitting it."""
+    workers = plan['workers']
+    count = sum(row.get('status', 'ENCODED') == 'ENCODED' for row in plan['tasks'])
+    waves = (count + workers - 1) // workers
+    hours = int(waves * plan.get('slot_seconds', plan['seconds']) // 3600) + 2
+    if plan['partition'] == 'bigmem-amd' and hours > 240:
         raise ValueError('batch exceeds the configured 240-hour bigmem-amd limit; increase workers or split the matrix')
     command = ['sbatch', '--parsable', '--export=ALL', '--nodes=1', '--ntasks=1', '--hint=nomultithread',
-               '--exclusive', '--partition=' + a.partition, '--cpus-per-task=' + str(a.workers),
-               '--mem=' + str(a.job_memory_gib) + 'G', '--time=' + f'{hours // 24}-{hours % 24:02d}:00:00',
+               '--exclusive', '--partition=' + plan['partition'], '--cpus-per-task=' + str(workers),
+               '--mem=' + str(plan['job_memory_gib']) + 'G', '--time=' + f'{hours // 24}-{hours % 24:02d}:00:00',
                '--signal=B:TERM@60', '--output=' + str(batch / 'slurm-%j.log'),
-               str(HERE / 'jobslurm.sh'), str(batch)]
+               str(HERE / 'jobslurm.sh'), str(batch), entry]
     revision_check = []
     if plan['core_commit']:
         revision_check = [f'[[ $(git -C {shlex.quote(plan["repo"])} rev-parse HEAD) == {plan["core_commit"]} ]]'
@@ -121,22 +165,18 @@ def prepare(a):
     script = '\n'.join(['#!/usr/bin/env bash', 'set -euo pipefail',
         'export EXPORT_ROOT=' + shlex.quote(str(HERE)),
         'export EXPORT_PYTHON=' + shlex.quote(sys.executable),
-        'export ENV_COMMANDS=' + shlex.quote(a.env_commands),
+        'export ENV_COMMANDS=' + shlex.quote(env_commands),
         'if [[ -n $ENV_COMMANDS ]]; then eval "$ENV_COMMANDS"; fi',
         '[[ ! -f ' + shlex.quote(str(batch / 'job_id.txt')) + ' ]] || { echo "Batch already submitted" >&2; exit 1; }',
         *revision_check,
         'job_id=$(' + shlex.join(command) + ')',
         'printf "%s\\n" "$job_id" > ' + shlex.quote(str(batch / 'job_id.txt')),
         'echo "Submitted $job_id"', ''])
-    (batch / 'submit.sh').write_text(script)
-    (HERE / 'submit_all.sh').write_text('#!/usr/bin/env bash\nexec bash ' + shlex.quote(str(batch / 'submit.sh')) + '\n')
-    print(json.dumps({'profile':a.profile, 'matrix':a.matrix, 'formulas':len(tasks),
-                     'by_family':dict(Counter(t['family'] for t in tasks.values())), 'batch':str(batch)}, indent=2))
-    print('Prepared only. Submit with: bash submit_all.sh')
+    (batch / 'submit.sh').write_text(script, encoding='utf-8', newline='\n')
 
 
 def worker(path):
-    job = json.loads(path.read_text())
+    job = json.loads(path.read_text(encoding='utf8'))
     attach(job['repo'])
     import psutil
     psutil.Process().cpu_affinity([job['cpu']])
@@ -199,7 +239,7 @@ def worker(path):
 
 
 def summarize(batch):
-    plan = json.loads((batch / 'plan.json').read_text())
+    plan = json.loads((batch / 'plan.json').read_text(encoding='utf8'))
     fields = ['id','family','variant','input','status','encode_wall_seconds','budget_seconds',
               'peak_tree_rss_bytes','host','cpu','formula','recovery','variables','hard','soft','bytes',
               'top_weight','unsupported_backends','hardening_candidates','error']
@@ -209,7 +249,7 @@ def summarize(batch):
         writer.writeheader()
         for task in plan['tasks']:
             path = batch / task['id'] / 'result.json'
-            result = json.loads(path.read_text()) if path.exists() else {'status':'NOT_RUN'}
+            result = json.loads(path.read_text(encoding='utf8')) if path.exists() else {'status':'NOT_RUN'}
             row = {**task, **result}
             for key in ('unsupported_backends', 'hardening_candidates'):
                 if key in row:
@@ -222,19 +262,12 @@ def summarize(batch):
     return summary
 
 
-def run(batch):
-    plan = json.loads((batch / 'plan.json').read_text())
-    attach(plan['repo'])
-    from internal.supervisor import supervise
+def run_parallel(plan, operation):
+    """Give each active task a distinct CPU and forward termination to its supervisor."""
     from internal.runner import available_cpus
     cpus = available_cpus()
-    cpuinfo = Path('/proc/cpuinfo')
-    cpu_model = sorted({line.split(':', 1)[1].strip() for line in cpuinfo.read_text().splitlines()
-                        if line.startswith('model name')}) if cpuinfo.exists() else [platform.processor()]
     if plan['workers'] > len(cpus):
         raise ValueError('worker count exceeds allocated physical cores')
-    if any((batch / task['id'] / 'result.json').exists() for task in plan['tasks']):
-        raise ValueError('this batch already has results; prepare a new batch for another run')
     for variable in ['OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','NUMEXPR_NUM_THREADS']:
         os.environ[variable] = '1'
     slots = Queue()
@@ -243,40 +276,63 @@ def run(batch):
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    limits = dict(solve_seconds=plan['seconds'], verify_seconds=0,
-                  outer_seconds=plan['seconds'], memory_gib=plan['memory_gib'], poll_seconds=.05)
 
-    def one(task):
+    def dispatch(task):
         if stop.is_set():
             return
         cpu = slots.get()
         try:
-            folder = batch / task['id']
-            folder.mkdir(parents=True, exist_ok=True)
-            job = dict(task, repo=plan['repo'], core_commit=plan.get('core_commit'),
-                       cpu=cpu, deadline=time.time()+plan['seconds'])
-            write_json(folder / 'job.json', job)
-            result = supervise([plan['python'], '-u', str(HERE / 'convert_instances.py'),
-                                'worker', str(folder / 'job.json')], folder, limits, stop)
-            if result['status'] == 'OUTER_TIMEOUT':
-                result['status'] = 'TIMEOUT'
-            result['encode_wall_seconds'] = result['wall_seconds']
-            result['budget_seconds'] = plan['seconds']
-            result.update(host=platform.node(), cpu=cpu, cpu_model=cpu_model, python_version=sys.version)
-            if result['status'] != 'ENCODED':
-                for name in ['formula.cnf','formula.wcnf','recovery.pkl','formula.cnf.tmp','formula.wcnf.tmp','recovery.pkl.tmp']:
-                    (folder / name).unlink(missing_ok=True)
-                result.update(formula=None, recovery=None)
-            else:
-                result['formula'] = str(Path(task['id']) / result['formula'])
-                result['recovery'] = str(Path(task['id']) / result['recovery'])
-            write_json(folder / 'result.json', result)
-            print(task['id'], result['status'], round(result['encode_wall_seconds'], 4), flush=True)
+            operation(task, cpu, stop)
         finally:
             slots.put(cpu)
+
     with ThreadPoolExecutor(max_workers=plan['workers']) as pool:
-        for _ in pool.map(one, plan['tasks']):
+        for _ in pool.map(dispatch, plan['tasks']):
             pass
+
+
+def cpu_model():
+    cpuinfo = Path('/proc/cpuinfo')
+    if not cpuinfo.exists():
+        return [platform.processor()]
+    return sorted({line.split(':', 1)[1].strip() for line in cpuinfo.read_text().splitlines()
+                   if line.startswith('model name')})
+
+
+def run(batch):
+    plan = json.loads((batch / 'plan.json').read_text(encoding='utf8'))
+    attach(plan['repo'])
+    from internal.supervisor import supervise
+    models = cpu_model()
+    if any((batch / task['id'] / 'result.json').exists() for task in plan['tasks']):
+        raise ValueError('this batch already has results; prepare a new batch for another run')
+    limits = dict(solve_seconds=plan['seconds'], verify_seconds=0,
+                  outer_seconds=plan['seconds'], memory_gib=plan['memory_gib'], poll_seconds=.05)
+
+    def one(task, cpu, stop):
+        folder = batch / task['id']
+        folder.mkdir(parents=True, exist_ok=True)
+        job = dict(task, repo=plan['repo'], core_commit=plan.get('core_commit'),
+                   cpu=cpu, deadline=time.time()+plan['seconds'])
+        write_json(folder / 'job.json', job)
+        result = supervise([plan['python'], '-u', str(HERE / 'convert_instances.py'),
+                            'worker', str(folder / 'job.json')], folder, limits, stop)
+        if result['status'] == 'OUTER_TIMEOUT':
+            result['status'] = 'TIMEOUT'
+        result['encode_wall_seconds'] = result['wall_seconds']
+        result['budget_seconds'] = plan['seconds']
+        result.update(host=platform.node(), cpu=cpu, cpu_model=models, python_version=sys.version)
+        if result['status'] != 'ENCODED':
+            for name in ['formula.cnf','formula.wcnf','recovery.pkl','formula.cnf.tmp','formula.wcnf.tmp','recovery.pkl.tmp']:
+                (folder / name).unlink(missing_ok=True)
+            result.update(formula=None, recovery=None)
+        else:
+            result['formula'] = str(Path(task['id']) / result['formula'])
+            result['recovery'] = str(Path(task['id']) / result['recovery'])
+        write_json(folder / 'result.json', result)
+        print(task['id'], result['status'], round(result['encode_wall_seconds'], 4), flush=True)
+
+    run_parallel(plan, one)
     summary = summarize(batch)
     if plan['profile'] == 'aes-check':
         from check_aes import check_batch
@@ -291,9 +347,10 @@ def main():
     p = sub.add_parser('prepare')
     for key in ['repo','benchmark','diverse','mipo','output']:
         p.add_argument('--'+key, type=Path, required=True)
-    p.add_argument('--profile', choices=['smoke','formal','aes-check'], default='smoke')
+    p.add_argument('--profile', choices=['smoke','pilot','formal','aes-check'], default='smoke')
     p.add_argument('--families', nargs='+', help='only these configured families; default all')
-    p.add_argument('--matrix', choices=['main','decomposition','all','optimized'], default='all')
+    p.add_argument('--matrix', choices=['main','decomposition','all','optimized','control','paired'], default='all')
+    p.add_argument('--encodings', nargs='+', choices=ENCODINGS)
     p.add_argument('--seconds', type=float, default=3600)
     p.add_argument('--memory-gib', type=float, default=16)
     p.add_argument('--workers', type=int, default=60)

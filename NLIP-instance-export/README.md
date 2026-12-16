@@ -1,18 +1,74 @@
-# NLIP 实例转换与计时
+# NLIP 两阶段实验
+
+## 从已有 WCNF 开始
+
+在本目录运行。第一阶段保留原文件，第二阶段按批次、家族、配置和实例 ID 逐题建立独立结果目录。以下示例只准备两道题的试跑计划，生成器不会执行或提交作业。
+
+```bash
+module load python/3.11.7
+unset PYTHONHOME
+PY=/users/scherif/ComputeSpace/solvers/nlip-python311/bin/python
+SRC=results/formal/optimized-68cf85a-20261215
+"$PY" generate_scripts.py "$SRC" --output results/solving --solver WMAXCDCL \
+    --ids minlplib/optimized/nvs13 minlplib/optimized/tln6 --workers 2
+```
+
+生成器按源批次的 `plan.json` 核对 `encoding_results.csv`，只选优化任务。指定 `--ids` 或使用小测源批次时写入 `pilot`，其余正式批次写入 `formal`。可用 `--variants oh una bin bin-d` 精确筛选历史配置。输出目录为 `输出根/阶段/后端/源批次名/`。计划保存选中的全部记录、后端命令、来源和版本。输出目录已存在时换新的输出根，不覆盖旧结果。
+
+获准执行后，集群用本次计划目录的 `submit.sh`，本地用 `python goSolver.py run 计划目录`，二者只选其一。第二阶段不使用第一阶段的 `submit_all.sh`。单独运行 `python goSolver.py summarize 计划目录` 可以从原始记录重建汇总，不启动求解器。
+
+- `generate_scripts.py` 准备计划及 Slurm 入口。正式默认最多 60 个单核工作进程，小测默认 2 个。每个计划对应一个后端。每题沿用编码记录中的时间和内存预算，指定两题不会把每题预算改短。
+- `goSolver.py` 只调度 ENCODED，使用 `solve_instance.solve_one`，每题即时验解。任务独占分配到的 CPU，线程库限制为 1。单题失败后继续，最后生成 `solving_results.csv` 和 `summary.json`。后者同时报告转换状态与最终状态。
+- `encoding_status` 区分转换失败与求解失败。`NOT_RUN` 表示没有第二阶段结果文件，包括整批强杀后无法确认的任务，需结合调度日志判断。异常、错误赋值或缺失记录使批次返回非零，正常返回也需要看逐题状态。超时的墙钟可能含轮询和清理耗时，不计为完成。
+
+## 阅读结果
+
+按 `instance` 配对原题，按 `representation` 区分 OH、UNA、BIN 和 BIN+D，按 `variant` 区分对照与优化。`summary.json` 按配置给出计划数和验解通过的最优数，分母保留转换失败、超时和后端不支持的项。不可行报告另计。
+
+| 统计问题 | 使用字段和口径 |
+|---|---|
+| 限时内是否得到可核对的最优解 | `verified_optimal` 要求后端报告 OPTIMAL，原题验解通过且两阶段总时间不超 `budget_seconds`。最优性依赖后端，已知参考目标另行核对 |
+| 转换加求解花了多久 | `total_wall_seconds = encode_wall_seconds + solve_wall_seconds`。第二阶段包含初始化、硬化和后端。旧一体化分析脚本中同名的 `solve_wall_seconds` 口径不同，不能直接套用 |
+| 用户何时拿到验过的解 | `including_verify_seconds = total_wall_seconds + verify_wall_seconds`。后端退出后才开始解析、恢复与核对。验解超时或超内存分别记为 `VERIFY_TIMEOUT`、`VERIFY_OOM`，均不计成功 |
+| 有没有留足求解时间 | `remaining_after_encoding_seconds` 是扣除转换后的余额，`solve_budget_seconds` 再扣初始化。硬化和后端时间均在余额内，不能叠加到总时间上 |
+| 哪些机制生效 | `domain_before`、`domain_after` 为投影前后各变量域大小之和。另看 `interval_rows`、`fixed_cost`、`decomposition_effective` 和 `hardened_clauses`。缺失表示没有相应记录 |
+| 资源是否可比 | 对照两阶段的并发数、主机、CPU 型号及峰值 RSS。进程树按约 50 毫秒间隔采样，历史零读数留空。60 个单核任务按每题 16 GiB 申请 970 GiB，含 10 GiB 余量 |
+
+后端版本、命令与种子在 `plan.json`，原始赋值在 `solver.log`，原题赋值和精确目标在逐题 `result.json`。保留原始转换批次。只有旧计划时，重新生成计划才能从第一阶段补齐新增字段。
+
+## 30 与 60 并发小测
+
+在发布仓库根目录运行以下命令，仅提交一个小测作业。脚本在同一独占节点将 MINLPLib 清单中的 36 题各转换为 OH、UNA、BIN、BIN+D，两个并发组顺序读取相同的 144 条记录。每题 16 GiB，转换加求解限 60 秒，验解另限 120 秒。该小测只用于校准当前节点的吞吐和资源竞争。
+
+```bash
+sbatch NLIP-instance-export/pilot_concurrency.sh
+```
+
+输出在 `NLIP-instance-export/results/pilot/concurrency-作业号/`。两组的 `solving_results.csv` 按 `id` 配对。日志报告实际峰值并发、整组耗时、各编码超时与验解通过数，以及共同成功项的配对时间比。后运行组可能受文件缓存影响。若差异影响并发选择，需交换顺序复核。该入口不写入正式目录，也不改变 `submit_all.sh`。
+
+## 四种编码的配对实验
+
+第一阶段通过 `convert_instances.py prepare` 或 `submit_shell.sh` 选择矩阵。后一入口可在第二个参数后传 `--encodings oh una bin bin-d` 或 `--families mipo`。默认 `all` 仍是历史实验矩阵。旧 `optimized` 保持原 BIN+D 标签。
+
+| 矩阵 | 生成内容 | 用途 |
+|---|---|---|
+| `optimized` | 默认 BIN+D，可用 `--encodings oh una bin` 只生成另三种 | 复用冻结 BIN+D |
+| `control` | 默认四种，关闭域投影、区间行和超额成本 | 与各自优化版配对 |
+| `paired` | 默认四种编码各两组 | 新批次的成对小测 |
+
+对照与优化共享常规预处理、族配置、权重约简和必要的硬化。两组都仅在 BIN+D 请求高阶分解，实际发生情况看 `encoding_stats.decomposition_effective`。导出标签为 `control-{oh,una,bin,bin-d}` 和 `optimized-oh`、`optimized-una`、`optimized-bin`、`optimized`。这组比较估计三个开关的共同效果。历史 `main` 的分解子集和开关不同，应单独报告。
+
+## 第一阶段
 
 本工具调用指定 NLIP-AIJ 仓库的编码器，将原始实例转换为 WCNF/CNF，并记录转换时间。常规模式只导出，不运行优化求解器。`aes-check` 另用 PySAT 的 SAT 求解器检查作者赋值能否扩展到完整公式，并回代原模型和目标。
 
-## NLIP 优化和两阶段交接
+## 本地与发布仓库
 
-单题入口在 `01_codes` 下运行 `python -m nlipsat instance.json --preset optimized --verify`。先设置 `NLIP_WMAXCDCL`。优化预设启用精确共享 BIN+D、变量域投影、区间编码、超额成本与后端超限硬化。通用预设 `mainline` 保留 RC2。
+`--repo` 指向同时含有 `01_codes` 和 `02_jobs` 两个目录的发布仓库，或含有 `codes` 和 `jobs` 的本地实验根目录。求解参数来自所选仓库的配置，求解器路径可通过 `NLIP_WMAXCDCL` 等环境变量覆盖。本地配置没有 AES 族，发布仓库的实验清单及参数不能从本地小例推断。
 
-在 `NLIP-instance-export` 中，`bash submit_shell.sh smoke optimized` 只生成 11 个家族的示例计划。多个家族复用同一小例。`optimized` 独立覆盖全部 729 个优化输入，不沿用旧 BIN+D 子集。默认 `all` 是旧配置，包含 SMT。两个矩阵分别生成、计时与汇总。
+发布版使用 `02_jobs/config.json` 固定的参数和种子。本地 `jobs/config.json` 的后端参数可为空，复现时需明确选择发布版仓库。此前站点部署情况见[交接手册](../MATRICS_EXPORT.md)。
 
-第二阶段按 `encoding_results.csv` 选取 `ENCODED` 的 WCNF，在作业中先执行 `module load python/3.11.7`，再从 `NLIP-instance-export` 运行 `bash run_wmaxcdcl.sh "$formula"`，其中 `formula` 是导出文件绝对路径。同目录保留 `job.json`、`result.json` 和 `recovery.pkl`，仅使用本项目可信批次。保留失败项及日志，避免只汇总成功任务。
-
-- `unsupported_backends` 记录已知不适用的后端。`hardening_candidates` 标出需尝试精确硬化的后端，仍须运行第二阶段。临时公式仅供求解，代价和原题验解使用原公式。
-- 脚本默认写入 `/scratch/$USER/nlip-wmaxcdcl/批次/家族/配置/实例/`，可设置 `NLIP_OUTPUT_ROOT` 改用新的输出根目录。该目录的 `result.json` 保存任务、版本、后端参数、状态、精确目标值、验解和时间。`total_wall_seconds = encode_wall_seconds + solve_wall_seconds`。求解时间包含入口初始化 `setup_seconds`、读入、必要的硬化和后端执行，不能重复相加。求解子进程预算扣除转换和初始化。验解时间 `verify_wall_seconds` 单列，限时 120 秒。
-- 原题验解证明返回赋值满足约束且目标值正确。最优性状态由后端报告。求解时只能使用与转换批次匹配的代码与选项。不同后端复用公式时分别计入完整编码时间。
+`job.json` 的 `options.harden_overflow` 控制超限处理。启用后，求解阶段会在需要时为当前后端生成临时硬化公式。硬化时间计入求解预算，原公式与恢复信息保持不变。未启用、没有可用上界或处理后仍然越界时记为 `UNSUPPORTED`。验解核对原公式、返回代价和原问题，赋值或目标不符记为 `INVALID`。
 
 ## 文件
 
@@ -23,18 +79,18 @@
 | `convert_instances.py` | 准备任务、调用编码器、记录状态和汇总结果 |
 | `check_aes.py`、`aes_reference.json` | AES 完整公式的参考赋值检查及六个作者赋值 |
 | `solve_instance.py` | 单实例剩余预算求解、时间统计和原问题验解 |
-| `run_wmaxcdcl.sh` | 给外层测试脚本调用的 WMaxCDCL 单实例入口 |
+| `run_wmaxcdcl.sh` | 可独立转交的 WMaxCDCL 单实例脚本，传原公式路径，结果默认写入 `/scratch/$USER/nlip-wmaxcdcl/批次/家族/配置/实例/` |
 | `results/` | 自动生成的小例与正式转换结果 |
 
 源码使用 `/scratch/scherif/NLIP/AIJ/repo`，数据使用 `/scratch/scherif/NLIP/benchmarks`。Python 依赖沿用原仓库的 `02_jobs/requirements-core.txt`。
 
-代码入口由 `NLIP_REPO` 指定，解释器由脚本的 `PYTHON` 指定，数据根目录可用 `NLIP_BENCHMARK_ROOT` 覆盖。工具只读取指定仓库的核心、矩阵和资源监督代码，没有复制第二套编码算法，也不依赖会议目录、LRN 或筛选脚本。常规导出与 SCIP、Gurobi 及外部求解器安装相互独立。
+代码入口由 `NLIP_REPO` 指定，批量转换的解释器由 `submit_shell.sh` 的 `PYTHON` 指定，数据根目录可用 `NLIP_BENCHMARK_ROOT` 覆盖。工具只读取指定仓库的核心、矩阵和资源监督代码，没有复制第二套编码算法，也不依赖会议目录、LRN 或筛选脚本。常规导出与 SCIP、Gurobi 及外部求解器安装相互独立。
 
-879个输入的主批对应2,990份编码，加乘法节点共享消融309份，共3,299份。BIN+D覆盖353个输入。接口smoke共44份；AES检查OH／UNA／BIN／BIN+D四种配置，共24份。MatriCS小例44/44通过。AES完整检查20/24份编码成功且参考解检查通过；256support的四种编码在16 GiB下OOM。
+原批次 879 个输入产生 3,299 项转换，其中 NLIP 优化 729 个输入、2,549 项 WCNF，含 159 项共享消融。其余 750 项是 SMT 判定。站点小例 44 项全部导出。AES 参考解检查共 24 项，20 项通过，4 项内存超限。批次状态与仅优化的准备命令见 [MatriCS 转换手册](../MATRICS_EXPORT.md)。
 
 正式配置为一个 `bigmem-amd` 节点、60 个单核任务并发、970G 作业内存，每个实例限制 3600 秒和 16 GiB。小例使用较小资源配置。
 
-AES 检查申请一个 `bigmem-amd` 独占节点、18个核、290G内存，每份编码仍为3,600秒和16GiB。编码结束后逐份进行最多120秒、16GiB的参考解检查，检查耗时单独记录，不加入正式编码时间。实际批次记录20项 `CHECKED`、4项 `OOM`，因此 `passed=false`。保持该实例在正式清单中，按统一上限记录失败。
+AES 检查申请一个 `bigmem-amd` 独占节点、18个核、290G内存，每份编码仍为3,600秒和16GiB。编码结束后逐份进行最多120秒、16GiB的参考解检查，检查耗时单独记录，不加入正式编码时间。批次需显示 `AES CHECK PASSED`，`aes-check.json` 中24项全部为 `CHECKED` 才算完成此项验收。
 
 ## 输出
 
@@ -68,6 +124,8 @@ AES 检查申请一个 `bigmem-amd` 独占节点、18个核、290G内存，每�
     stdout.log
 ```
 
+发布版 `3d26b1e` 已使用 `68cf85a` 的小测公式通过 MatriCS 单参数调用、验解、内部超时与外层 TERM 检查。`unsupported_backends` 列出已知不支持的后端。`hardening_candidates` 表示需要在求解阶段尝试精确硬化，硬化后仍超限时记录 `UNSUPPORTED`。保留原公式用于代价核对与验解。`setup_seconds` 已计入 `solve_wall_seconds`，子进程预算扣除转换与初始化耗时。详细结果见 [站点手册](../MATRICS_EXPORT.md#当前就绪状态)。
+
 `solve_instance.py` 按以下规则读取和使用时间。
 
 1. 读取任务 `result.json`，只对 `status=ENCODED` 且预算尚有剩余的任务启动求解。编码超时、内存不足等状态直接保留。
@@ -77,15 +135,15 @@ AES 检查申请一个 `bigmem-amd` 独占节点、18个核、290G内存，每�
 
 例如转换用时 120 秒，求解可用 3,480 秒。若求解实际用时 800 秒，该方法的总时间为 920 秒。同一公式交给四个后端时，四条结果都计入完整的 120 秒转换时间，不将它平均分摊。
 
-单实例求解入口直接读取既有公式，不重新编码。支持四个外部MaxSAT后端及CaDiCaL，默认读取仓库 `02_jobs/config.json` 的固定参数、版本和种子口径。`--executable` 只替换程序位置，保留参数；`--command` 仅用于显式自定义调用，结果会标记 `custom_command=true`，不能当作标准配置混入统计。直接调用 Python 且未指定 `--output` 时在任务目录的 `solve-SOLVER/` 中保存实际命令、`solver.log`、监督日志和独立 `result.json`，不会覆盖转换记录。同一后端重新运行必须用 `--output` 指定新的结果目录。
+单实例求解入口直接读取既有公式，不重新编码。支持四个外部MaxSAT后端及CaDiCaL，默认读取仓库 `02_jobs/config.json` 的固定参数、版本和种子口径。`--executable` 只替换程序位置，保留参数；`--command` 仅用于显式自定义调用，结果会标记 `custom_command=true`，不能当作标准配置混入统计。直接调用 Python 且未指定 `--output` 时，在任务目录的 `solve-SOLVER/` 中保存实际命令、`solver.log`、监督日志和独立 `result.json`，不会覆盖转换记录。同一后端重新运行必须用 `--output` 指定新的结果目录。
 
 `result.json` 保存精确的 `encode_wall_seconds`、`solve_wall_seconds`、`verify_wall_seconds` 和 `total_wall_seconds`。总时间等于转换加求解，验解单列。求解时间包含单实例入口初始化、子进程启动和求解器读取公式。打印的 `c Total time : Ns` 为总时间的整数部分，用于兼容外层脚本；小实例可能显示0秒，论文汇总使用JSON中的精确值。
 
 单实例入口继承外层CPU亲和性，不复用编码节点的CPU编号；内存上限读取编码记录，默认16GiB。求解后在单独120秒预算中检查公式满足性、MaxSAT代价、原变量恢复及原问题约束和目标。`verified=true` 表示返回赋值通过检查，不是独立的最优性证书；UNSAT保留求解器状态且 `verified=false`。
 
-外层测试脚本建议保留4000秒硬上限，并负责并发及绑核。内部仍执行转换加求解3600秒预算，验解另给120秒。SIGTERM/SIGINT会终止被监督进程树并保存 `INTERRUPTED`；SIGKILL无法捕获，应由外层记录强杀状态。完整批量结果汇总仍由外层实验脚本负责，不能给每个求解器重新分配完整3600秒。
+批量计划按每题预算加 400 秒估算整批作业时长。内部监督器执行转换加求解的 3600 秒预算，验解另给 120 秒。SIGTERM/SIGINT 会通知监督器终止进程树并记录 `INTERRUPTED`。SIGKILL 无法捕获。
 
-具体调用见仓库根目录的 [MatriCS手册](../MATRICS_EXPORT.md#7-交给外层测试脚本的单实例入口)。
+具体调用见 [MatriCS 手册第 7 节](../MATRICS_EXPORT.md#7-交给外层测试脚本的单实例入口)。
 
 ## 已有验证
 

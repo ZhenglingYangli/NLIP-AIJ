@@ -15,7 +15,8 @@ DIVERSE_ROOT="$BENCHMARK_ROOT/diverse_sat"
 MIPO_ROOT="$BENCHMARK_ROOT/mipo"
 
 # smoke 为十二家族接口小例；formal 转换全部清单；aes-check 检查六例的24份完整公式。
-# all 包含原主批和共享消融。optimized 单独生成 NLIP 优化任务。
+# all 为历史矩阵。optimized 默认 BIN+D，control 和 paired 默认四种编码。
+# 例如 bash submit_shell.sh smoke paired --families mipo --encodings oh una bin bin-d
 PROFILE=${1:-smoke}
 MATRIX=${2:-all}
 PARTITION=bigmem-amd
@@ -40,4 +41,4 @@ BATCH="$HERE/results/$PROFILE/$(date +%Y%m%d-%H%M%S-%N)"
     --profile "$PROFILE" --matrix "$MATRIX" --workers "$WORKERS" \
     --seconds "$SECONDS_PER_INPUT" --memory-gib "$MEMORY_GIB" \
     --partition "$PARTITION" --job-memory-gib "$JOB_MEMORY_GIB" \
-    --env-commands "$ENV_COMMANDS" --output "$BATCH"
+    --env-commands "$ENV_COMMANDS" --output "$BATCH" "${@:3}"
