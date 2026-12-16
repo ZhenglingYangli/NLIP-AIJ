@@ -56,6 +56,7 @@ def summarize(batch, plan):
     fields = ('id instance family representation variant solver encoding_status status verified verified_optimal objective_exact '
               'maxsat_cost encode_wall_seconds setup_seconds hardening_seconds backend_seconds solve_wall_seconds '
               'total_wall_seconds verify_wall_seconds including_verify_seconds budget_seconds '
+              'verify_import_seconds formula_read_seconds model_check_seconds recovery_seconds original_verify_seconds '
               'remaining_after_encoding_seconds solve_budget_seconds verify_budget_seconds memory_budget_gib '
               'encoding_workers workers encode_host host encode_cpu_model cpu_model encode_cpu cpu '
               'encode_peak_rss_bytes peak_tree_rss_bytes variables hard soft bytes top_weight '

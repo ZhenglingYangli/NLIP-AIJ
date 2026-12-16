@@ -44,11 +44,15 @@ def read_large_formula(path):
     return formula
 
 
-def check_answer(request, returncode, original=None, hardening=None):
+def check_answer(request, returncode, timings, original=None, hardening=None):
     """Check DIMACS output, formula cost and the original problem witness."""
+    start = time.perf_counter()
     from convert_instances import load_recovery, recover_objective
     from pysat.formula import CNF, WCNF
+    from tools.dimacs import read_solver_answer
     from tools.verify import verify_solution
+    loaded = time.perf_counter()
+    timings['verify_import_seconds'] = loaded - start
     decision = request['task'] == 'decision'
     if original is not None:
         formula = original
@@ -56,19 +60,25 @@ def check_answer(request, returncode, original=None, hardening=None):
         formula = read_large_formula(request['formula'])
     else:
         formula = (CNF if decision else WCNF)(from_file=request['formula'])
-    from solver.solve import read_solver_answer
+    parsed = time.perf_counter()
+    timings['formula_read_seconds'] = parsed - loaded
     with Path(request['output'], 'solver.log').open(errors='replace') as source:
         status, model, cost = read_solver_answer(source, returncode, formula, decision=decision,
                                                  hardening=hardening, declared_nv=request.get('declared_variables'))
+    checked = time.perf_counter()
+    timings['model_check_seconds'] = checked - parsed
     if model is None:
         return dict(status=status, verified=False)
     recovery = load_recovery(Path(request['recovery']))
     objective = None if decision else recover_objective(formula, recovery, cost)
+    recovered = time.perf_counter()
+    timings['recovery_seconds'] = recovered - checked
     valid, report = verify_solution(recovery['original_problem'], {
         'assignment': model, 'vpool': SimpleNamespace(obj2id=recovery['literal_ids']),
         'name2idx': recovery['name2idx'], 'processed_problem': recovery['processed_problem'],
         'preprocess_meta': recovery['preprocess_meta'],
         'objective_value_exact': str(objective) if status == 'OPTIMAL' else None}, recovery['encoding'])
+    timings['original_verify_seconds'] = time.perf_counter() - recovered
     if not valid:
         raise ValueError('original problem verification failed: ' + '; '.join(report['errors']))
     return dict(status=status, verified=True, maxsat_cost=cost,
@@ -84,6 +94,7 @@ def worker(path):
         psutil.Process().cpu_affinity([request['cpu']])
     attach(request['repo'])
     stage, returncode = 'solve', None
+    timings = {}
     original = hardening = None
     try:
         if request['task'] != 'decision':
@@ -128,13 +139,13 @@ def worker(path):
         if returncode not in (0, 10, 20, 30):
             result = dict(status='ERROR', verified=False, error=f'solver exit code {returncode}')
         else:
-            result = check_answer(request, returncode, original, hardening)
+            result = check_answer(request, returncode, timings, original, hardening)
             if hardening and (result['status'] == 'UNSAT' or
                               (result['status'] == 'OPTIMAL' and result['maxsat_cost'] > hardening['upper'])):
                 raise ValueError('result contradicts the feasible hardening bound')
     except Exception as exc:
         result = dict(status='INVALID' if stage == 'verify' else 'ERROR', verified=False, error=str(exc))
-    emit('RESULT', result)
+    emit('RESULT', {**result, **timings})
 
 
 def backend(repo, solver, executable=None, command=None):

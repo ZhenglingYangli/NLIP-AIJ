@@ -40,8 +40,12 @@ def attach(repo):
 
 
 def revision(repo):
+    """Resolve the version at preparation time, before the compute worker runs."""
+    repo = Path(repo)
     if (repo / '.git').exists():
         return subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
+    if (repo / 'REVISION').is_file():
+        return (repo / 'REVISION').read_text(encoding='ascii').strip()
 
 
 def load_recovery(path):
@@ -108,6 +112,12 @@ def prepare(a):
     config['families']['mipo']['input_root'] = str(a.mipo.resolve())
     matrices = ['main'] if a.profile == 'aes-check' else (['main', 'decomposition'] if a.matrix == 'all' else [a.matrix])
     families = ['aes'] if a.profile == 'aes-check' else (a.families or list(config['families']))
+    if a.pilot_inputs:
+        if a.profile != 'pilot':
+            raise ValueError('--pilot-inputs requires --profile pilot')
+        selected = a.pilot_inputs.read_text(encoding='utf8').split()
+        if not selected or len(set(selected)) != len(selected):
+            raise ValueError('Empty or duplicate pilot inputs')
     tasks = {}
     for matrix in matrices:
         source_matrix = 'optimized' if matrix in ('paired', 'control') else matrix
@@ -115,6 +125,8 @@ def prepare(a):
             method = job['method']
             if 'encoding' not in method:
                 continue  # Direct baselines do not consume exported formulas.
+            if a.pilot_inputs and Path(job['input']).name not in selected:
+                continue
             for variant, encoding, options in variants(method, matrix, a.encodings):
                 identifier = '/'.join([job['family'], variant, Path(job['input']).stem])
                 task = dict(id=identifier, family=job['family'], input=job['input'],
@@ -123,6 +135,13 @@ def prepare(a):
                 if identifier in tasks and tasks[identifier] != task:
                     raise ValueError('inconsistent shared encoding: ' + identifier)
                 tasks[identifier] = task
+    if a.pilot_inputs and {Path(t['input']).name for t in tasks.values()} != set(selected):
+        raise ValueError('Pilot inputs must be in the selected family manifests')
+    ordered = list(tasks.values())
+    if a.pilot_inputs:
+        # Keep each four-encoding block together in the fixed cross-family order.
+        position = {name: i for i, name in enumerate(selected)}
+        ordered.sort(key=lambda task: position[Path(task['input']).name])
     if not tasks or min(a.seconds, a.memory_gib, a.workers) <= 0:
         raise ValueError('nonempty task list and positive budgets/workers required')
     if a.job_memory_gib < a.workers * a.memory_gib + 1:
@@ -132,7 +151,7 @@ def prepare(a):
     plan = dict(repo=str(a.repo.resolve()), python=sys.executable, profile=a.profile,
                 matrix='main' if a.profile == 'aes-check' else a.matrix, seconds=a.seconds, memory_gib=a.memory_gib,
                 workers=a.workers, partition=a.partition, job_memory_gib=a.job_memory_gib,
-                tasks=list(tasks.values()), created=datetime.now().isoformat(),
+                tasks=ordered, created=datetime.now().isoformat(),
                 core_commit=revision(a.repo))
     write_json(batch / 'plan.json', plan)
     if a.profile == 'pilot':
@@ -160,7 +179,9 @@ def write_submission(batch, plan, env_commands, entry='convert_instances.py'):
                str(HERE / 'jobslurm.sh'), str(batch), entry]
     revision_check = []
     if plan['core_commit']:
-        revision_check = [f'[[ $(git -C {shlex.quote(plan["repo"])} rev-parse HEAD) == {plan["core_commit"]} ]]'
+        repo = shlex.quote(plan['repo'])
+        current = f'git -C {repo} rev-parse HEAD' if (Path(plan['repo']) / '.git').exists() else f'cat {repo}/REVISION'
+        revision_check = [f'[[ $({current}) == {shlex.quote(plan["core_commit"])} ]]'
                           ' || { echo "Encoder revision changed. Prepare a new plan." >&2; exit 1; }']
     script = '\n'.join(['#!/usr/bin/env bash', 'set -euo pipefail',
         'export EXPORT_ROOT=' + shlex.quote(str(HERE)),
@@ -349,6 +370,7 @@ def main():
         p.add_argument('--'+key, type=Path, required=True)
     p.add_argument('--profile', choices=['smoke','pilot','formal','aes-check'], default='smoke')
     p.add_argument('--families', nargs='+', help='only these configured families; default all')
+    p.add_argument('--pilot-inputs', type=Path, help='fixed input filenames from the selected manifests')
     p.add_argument('--matrix', choices=['main','decomposition','all','optimized','control','paired'], default='all')
     p.add_argument('--encodings', nargs='+', choices=ENCODINGS)
     p.add_argument('--seconds', type=float, default=3600)

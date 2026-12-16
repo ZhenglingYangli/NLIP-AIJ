@@ -64,8 +64,10 @@ def prepare(args):
     repo = args.repo.resolve()
     settings = backend(repo, args.solver, args.executable)
     settings['memory_gib'] = export['memory_gib']
+    same_pilot = export['profile'] == 'pilot' and repo == Path(export['repo']).resolve()
     plan = dict(profile=profile, source=str(source), repo=str(repo), backend=settings,
-                core_commit=revision(repo), encoding_commit=export.get('core_commit'),
+                core_commit=export['core_commit'] if same_pilot else revision(repo),
+                encoding_commit=export.get('core_commit'),
                 partition=args.partition, workers=workers, encoding_workers=export['workers'],
                 job_memory_gib=memory,
                 seconds=export['seconds'], slot_seconds=export['seconds'] + 400, tasks=rows)

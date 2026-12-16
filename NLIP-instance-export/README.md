@@ -36,15 +36,21 @@ SRC=results/formal/optimized-68cf85a-20261215
 
 后端版本、命令与种子在 `plan.json`，原始赋值在 `solver.log`，原题赋值和精确目标在逐题 `result.json`。保留原始转换批次。只有旧计划时，重新生成计划才能从第一阶段补齐新增字段。
 
+验解阶段用高精度计时器记录五段耗时。依赖导入为 `verify_import_seconds`，公式加载为 `formula_read_seconds`，日志解析及布尔模型与代价核对为 `model_check_seconds`，加载恢复信息和换算目标为 `recovery_seconds`，原变量解码与原题检查为 `original_verify_seconds`。这些值已经包含在 `verify_wall_seconds` 中，后者还含进程退出与清理。未执行的步骤留空。无赋值时不执行原题恢复和验解。
+
 ## 30 与 60 并发小测
 
-在发布仓库根目录运行以下命令，仅提交一个小测作业。脚本在同一独占节点将 MINLPLib 清单中的 36 题各转换为 OH、UNA、BIN、BIN+D，两个并发组顺序读取相同的 144 条记录。每题 16 GiB，转换加求解限 60 秒，验解另限 120 秒。该小测只用于校准当前节点的吞吐和资源竞争。
+在登录节点的发布仓库根目录执行下列命令。它只生成计划，输出本次专用的 sbatch 命令。获准后执行输出的命令一次。计算节点从计划读取编码版本，避免调用 Git。准备计划到作业结束期间保持同一份代码不变。独立代码归档可在仓库根目录用 `REVISION` 文件提供版本号。
 
 ```bash
-sbatch NLIP-instance-export/pilot_concurrency.sh
+bash NLIP-instance-export/pilot_concurrency.sh
 ```
 
-输出在 `NLIP-instance-export/results/pilot/concurrency-作业号/`。两组的 `solving_results.csv` 按 `id` 配对。日志报告实际峰值并发、整组耗时、各编码超时与验解通过数，以及共同成功项的配对时间比。后运行组可能受文件缓存影响。若差异影响并发选择，需交换顺序复核。该入口不写入正式目录，也不改变 `submit_all.sh`。
+固定清单 [pilot_inputs.txt](pilot_inputs.txt) 包含 16 道 QPLIB 和 6 道三值高阶 MIPO。12 道 QPLIB 在历史 WMaxCDCL 的 OH、UNA、BIN 三组均有超过 60 秒的后端记录且编码不超过 90 秒。另 4 道历史 WMaxCDCL 超时且缺后端分段，只凭 MaxHS 的快速编码记录列为候选。MIPO 用于检查多值变量和实际分解。历史记录仅用于选样。部分二值题的不同编码可能得到相同公式。
+
+同一独占节点先转换 22 题 × OH、UNA、BIN、BIN+D 共 88 项，复用同一批公式。两轮依次为 30 → 60、60 → 30。每项 16 GiB，转换加求解共 120 秒，验解另限 120 秒。全部记录在 `NLIP-instance-export/results/pilot/concurrency-时间戳/`，第一阶段在 `source/`，两轮在 `round-1/` 和 `round-2/`，互不覆盖。该入口不写入正式目录，也不改变 `submit_all.sh`。
+
+每轮按任务 ID 配对，保留转换失败、后端超时与不支持项。日志报告实际后端并发和至少一半工作槽位同时处于后端阶段的时长。对比每秒验解通过的最优数、状态转移和共同成功项耗时。任务结束率包含超时，不能当作解题率。若持续后端负载不足或多数任务均超时，不能据此判断长时间求解公平性。
 
 ## 四种编码的配对实验
 
