@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
+# MatriCS job setup: module load python/3.11.7
+# Usage: bash run_wmaxcdcl.sh /absolute/path/to/formula.wcnf
+# solve_instance.py prints "c Total time : Ns" once, including encoding.
 set -euo pipefail
-HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-# The outer test runner supplies one exported WCNF path as $1.
-PYTHON='/users/scherif/ComputeSpace/solvers/nlip-python311/bin/python'
-SOLVER=${NLIP_WMAXCDCL:-/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static}
+# Each input has the same basename. Preserve batch/family/variant/instance.
+formula=$(realpath -- "${1:?Supply the original formula.wcnf path}")
+task=${formula%/*}
+batch_root=${task%/*/*/*/*}
+out=${NLIP_OUTPUT_ROOT:-/scratch/${USER:?}/nlip-wmaxcdcl}
+repo=${NLIP_REPO:-/scratch/scherif/NLIP/AIJ/repo}
+python=${NLIP_PYTHON:-/scratch/scherif/solvers/nlip-python311/bin/python}
+solver=${NLIP_WMAXCDCL:-/scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static}
 unset PYTHONHOME
-exec "$PYTHON" "$HERE/solve_instance.py" "${1:?Supply one exported WCNF}" \
-    --solver WMAXCDCL --executable "$SOLVER"
+exec "$python" -B "$repo/NLIP-instance-export/solve_instance.py" "$formula" \
+    --repo "$repo" --solver WMAXCDCL --executable "$solver" \
+    --output "$out/${task#"$batch_root/"}"

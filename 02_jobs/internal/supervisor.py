@@ -71,19 +71,21 @@ def supervise(command, folder, limits, stop=None):
                     termination = 'TIMEOUT'
                 elif verify_at is not None and now - verify_at >= limits['verify_seconds']:
                     termination = 'VERIFY_TIMEOUT'
+                rss = 0
                 try:
                     root = psutil.Process(proc.pid)
-                    rss = 0
-                    for item in [root] + root.children(recursive=True):
+                    # Tree enumeration may outlive a short worker. Sample it first.
+                    rss = root.memory_info().rss
+                    for item in root.children(recursive=True):
                         try:
                             rss += item.memory_info().rss
                         except psutil.NoSuchProcess:
                             pass
-                    peak = max(peak, rss)
-                    if rss > limits['memory_gib'] * 1024**3:
-                        termination = 'OOM'
                 except psutil.NoSuchProcess:
                     pass
+                peak = max(peak, rss)
+                if rss > limits['memory_gib'] * 1024**3:
+                    termination = 'OOM'
                 if termination:
                     kill_group(proc)
                     break
@@ -123,5 +125,5 @@ def supervise(command, folder, limits, stop=None):
                   returncode=proc.returncode, wall_seconds=elapsed,
                   solve_wall_seconds=(verify_at - start) if verify_at is not None else elapsed,
                   verify_wall_seconds=(end - verify_at) if verify_at is not None else 0,
-                  peak_tree_rss_bytes=peak)
+                  peak_tree_rss_bytes=peak or None)
     return result

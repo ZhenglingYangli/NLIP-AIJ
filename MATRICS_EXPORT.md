@@ -8,10 +8,10 @@
 
 在 `NLIP-instance-export` 中，`bash submit_shell.sh smoke optimized` 只生成 11 个家族的示例计划。多个家族复用同一小例。`optimized` 独立覆盖全部 729 个优化输入，不沿用旧 BIN+D 子集。默认 `all` 是旧配置，包含 SMT。两个矩阵分别生成、计时与汇总。
 
-第二阶段按 `encoding_results.csv` 选取 `ENCODED` 的 WCNF，使用 `bash run_wmaxcdcl.sh "$formula"`，其中 `formula` 是导出文件绝对路径。同目录保留 `job.json`、`result.json` 和 `recovery.pkl`，仅使用本项目可信批次。保留失败项及日志，避免只汇总成功任务。
+第二阶段按 `encoding_results.csv` 选取 `ENCODED` 的 WCNF，在作业中先执行 `module load python/3.11.7`，再从 `NLIP-instance-export` 运行 `bash run_wmaxcdcl.sh "$formula"`，其中 `formula` 是导出文件绝对路径。同目录保留 `job.json`、`result.json` 和 `recovery.pkl`，仅使用本项目可信批次。保留失败项及日志，避免只汇总成功任务。
 
 - `unsupported_backends` 记录已知不适用的后端。`hardening_candidates` 标出需尝试精确硬化的后端，仍须运行第二阶段。临时公式仅供求解，代价和原题验解使用原公式。
-- `solve-WMAXCDCL/result.json` 保存任务、版本、后端参数、状态、精确目标值、验解和时间。`total_wall_seconds = encode_wall_seconds + solve_wall_seconds`。求解时间包含入口初始化 `setup_seconds`、读入、必要的硬化和后端执行，不能重复相加。求解子进程预算扣除转换和初始化。验解时间 `verify_wall_seconds` 单列，限时 120 秒。
+- 脚本默认写入 `/scratch/$USER/nlip-wmaxcdcl/批次/家族/配置/实例/`，可设置 `NLIP_OUTPUT_ROOT` 改用新的输出根目录。该目录的 `result.json` 保存任务、版本、后端参数、状态、精确目标值、验解和时间。`total_wall_seconds = encode_wall_seconds + solve_wall_seconds`。求解时间包含入口初始化 `setup_seconds`、读入、必要的硬化和后端执行，不能重复相加。求解子进程预算扣除转换和初始化。验解时间 `verify_wall_seconds` 单列，限时 120 秒。
 - 原题验解证明返回赋值满足约束且目标值正确。最优性状态由后端报告。求解时只能使用与转换批次匹配的代码与选项。不同后端复用公式时分别计入完整编码时间。
 
 ## 原批次记录
@@ -182,16 +182,17 @@ bash submit_all.sh
 
 ## 7. 交给外层测试脚本的单实例入口
 
-将外层脚本原来直接运行WMaxCDCL的命令替换为下面这一行，`$1` 是已导出WCNF的路径。同目录下的 `result.json`、`job.json`、`recovery.pkl` 必须一并保留，不能只复制WCNF。
+作业加载 Python 后，每题调用一次脚本。`$1` 是已导出WCNF的路径。同目录下的 `result.json`、`job.json`、`recovery.pkl` 必须一并保留，不能只复制WCNF。
 
 ```bash
+module load python/3.11.7
 bash /scratch/scherif/NLIP/AIJ/repo/NLIP-instance-export/run_wmaxcdcl.sh "$1"
 ```
 
-入口默认使用以下路径。现场位置不同则修改该脚本开头的 `PYTHON`，求解器可通过 `NLIP_WMAXCDCL` 指定。
+入口默认使用以下路径。可设置 `NLIP_PYTHON` 指定解释器，求解器可通过 `NLIP_WMAXCDCL` 指定。
 
 ```text
-Python   /users/scherif/ComputeSpace/solvers/nlip-python311/bin/python
+Python   /scratch/scherif/solvers/nlip-python311/bin/python
 WMaxCDCL /scratch/jzhang/SATSolvers/WMaxCDCL_MSE26/bin/wmaxcdcl_static
 参数      -verb=0 -rnd-seed=91648253
 ```
@@ -211,7 +212,7 @@ c Total time : 920s
 
 `c Total time` 已包含转换时间，外层汇总不要再加一次。该行取整数部分以兼容现有解析；论文统计使用结果JSON中的精确 `total_wall_seconds`。最大化等目标的原始数值在 `objective_exact` 中，不能把WCNF的 `o` 代价直接当成原目标。
 
-结果默认保存在该公式同目录的 `solve-WMAXCDCL/` 中，包含实际命令、原求解器输出、状态、精确时间及原问题验解结果。已有结果不会覆盖。需要新重复时，直接调用Python入口并用 `--output` 指定新目录。
+脚本按批次、家族、配置和实例分目录输出，保证不同的 `formula.wcnf` 互不覆盖。重复运行时指定新的 `NLIP_OUTPUT_ROOT`。直接调用 Python 且省略 `--output` 时使用公式旁的 `solve-WMAXCDCL/`。采样峰值 `peak_tree_rss_bytes` 在没有有效内存样本时为 null。
 
 其他后端使用同一个Python入口。下面是CaDiCaL示例；四个MaxSAT后端分别使用 `MAXHS`、`WMAXCDCL`、`UWRMAXSAT`、`EVALMAXRES` 标签。`--executable` 只替换程序位置，参数从统一配置读取，最后自动追加公式路径。EvalMaxRes的nuwls默认取同一目录，异地安装时通过 `NLIP_EVALMAXRES_HELPER` 指定。
 
@@ -223,6 +224,6 @@ c Total time : 920s
   --executable /scratch/jzhang/SATSolvers/Cadical/cadical-rel-3.1.0/build/cadical
 ```
 
-外层测试程序继续负责并发、绑核和最终强制终止。建议外层硬上限为4000秒，内部仍限制转换加求解3600秒，原问题验解另给120秒。外层应以 `c Status` 或结果JSON判断TIMEOUT/OOM/INVALID等状态，不能只看进程退出。
+外层测试程序继续负责并发、绑核和最终强制终止。建议外层硬上限为4000秒，内部仍限制转换加求解3600秒，原问题验解另给120秒。外层应以 `c Status` 或结果JSON判断TIMEOUT/OOM/INVALID等状态，不能只看进程退出。建议先发 TERM 让监督器收尾。若强杀，应覆盖单题的整个 Slurm step 或 cgroup，并由外层记录超时，进程可能来不及打印末行。
 
 收到SIGTERM或SIGINT时，入口停止求解器进程树并保存 `INTERRUPTED`；如果外层直接SIGKILL整个入口，最后的打印和结果文件无法保证写出，强杀记录必须由外层保留。不要把缺少 `c Total time` 当作运行时间为零。每个已转换实例的独立预算不包括排队与两阶段之间的等待。
